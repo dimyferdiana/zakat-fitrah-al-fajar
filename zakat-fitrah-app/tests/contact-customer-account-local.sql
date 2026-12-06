@@ -1,0 +1,31 @@
+BEGIN;
+DO $$
+DECLARE actor uuid:='00000000-0000-4000-8000-000000000201'; person uuid:=gen_random_uuid(); contact uuid:=gen_random_uuid();
+ customer uuid:=gen_random_uuid(); newuser uuid:=gen_random_uuid(); wrong uuid:=gen_random_uuid(); email text:=newuser::text||'@example.test'; op jsonb;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',actor::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',actor::text,'session_id',actor::text)::text,true);
+ INSERT INTO public.loan_portal_settings(id,account_creation_enabled) VALUES(true,true) ON CONFLICT(id) DO UPDATE SET account_creation_enabled=true;
+ INSERT INTO public.muzakki(id,nama_kk,nama_lengkap,alamat,jenis_identitas,identitas_terverifikasi) VALUES(person,'Nasabah baru sintetis','Nasabah baru sintetis','Alamat sintetis','individu',true);
+ INSERT INTO public.contacts(id,full_name) VALUES(contact,'Nasabah baru sintetis');
+ INSERT INTO public.loan_customers(id,person_id,created_by) VALUES(customer,person,actor);
+ BEGIN PERFORM public.contact_customer_account_begin_v1(customer,email); RAISE EXCEPTION 'Nasabah belum dipetakan diterima'; EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%CONTACT_REVIEW_REQUIRED%' THEN RAISE; END IF; END;
+ INSERT INTO public.contact_source_mappings(source_system,source_table,source_id,source_version,source_kind,status,contact_id) VALUES('legacy','muzakki',person::text,'fixture','individual','linked',contact);
+ op:=public.contact_customer_account_begin_bound_v1(customer,email,repeat('a',64));
+ IF op->>'status'<>'pending' OR (public.contact_customer_account_begin_bound_v1(customer,email,repeat('a',64))->>'operation_id')<>(op->>'operation_id') THEN RAISE EXCEPTION 'Operasi nasabah tidak dapat diulang'; END IF;
+ BEGIN PERFORM public.contact_customer_account_begin_bound_v1(customer,email,repeat('b',64)); RAISE EXCEPTION 'Retry nasabah dengan password berbeda diterima'; EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%REQUEST_MISMATCH%' THEN RAISE; END IF; END;
+ IF public.contact_customer_account_operations_v1()::text LIKE '%credential_binding%' THEN RAISE EXCEPTION 'Bukti retry terekspos'; END IF;
+ INSERT INTO auth.users(id,email,raw_app_meta_data) VALUES(wrong,'wrong-customer@example.test','{}');
+ BEGIN UPDATE public.loan_customers SET auth_user_id=wrong WHERE id=customer; RAISE EXCEPTION 'Tautan nasabah langsung diterima'; EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%CUSTOMER_CONTACT_LINK_REQUIRED%' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.contact_customer_account_finish_v1((op->>'operation_id')::uuid,wrong); RAISE EXCEPTION 'Akun tanpa penanda diterima'; EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%AUTH_OPERATION_MISMATCH%' THEN RAISE; END IF; END;
+ INSERT INTO auth.users(id,email,raw_app_meta_data) VALUES(newuser,email,jsonb_build_object('contact_customer_operation',op->>'operation_id'));
+ IF (public.contact_customer_account_begin_v1(customer,email)->>'user_id')::uuid<>newuser THEN RAISE EXCEPTION 'Akun nasabah tidak dapat dipulihkan'; END IF;
+ UPDATE public.contacts SET active=false WHERE id=contact;
+ BEGIN PERFORM public.contact_customer_account_finish_v1((op->>'operation_id')::uuid,newuser); RAISE EXCEPTION 'Kontak nonaktif diterima'; EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%CUSTOMER_CONTACT_CHANGED%' THEN RAISE; END IF; END;
+ IF EXISTS(SELECT 1 FROM public.contact_account_links WHERE auth_user_id=newuser) OR EXISTS(SELECT 1 FROM public.loan_customers WHERE id=customer AND auth_user_id IS NOT NULL) THEN RAISE EXCEPTION 'Tautan parsial tersimpan'; END IF;
+ UPDATE public.contacts SET active=true WHERE id=contact;
+ PERFORM public.contact_customer_account_finish_v1((op->>'operation_id')::uuid,newuser);
+ IF NOT EXISTS(SELECT 1 FROM public.loan_customers WHERE id=customer AND auth_user_id=newuser) OR NOT EXISTS(SELECT 1 FROM public.contact_account_links WHERE contact_id=contact AND auth_user_id=newuser AND active) OR NOT EXISTS(SELECT 1 FROM public.contact_audit WHERE contact_id=contact AND action='customer_account_created') THEN RAISE EXCEPTION 'Tautan nasabah tidak selesai'; END IF;
+ IF public.contact_customer_account_begin_v1(customer,email)->>'status'<>'completed' THEN RAISE EXCEPTION 'Retry nasabah tidak konsisten'; END IF;
+END $$;
+ROLLBACK;

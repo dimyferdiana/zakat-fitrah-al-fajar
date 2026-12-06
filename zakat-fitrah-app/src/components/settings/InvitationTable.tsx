@@ -24,11 +24,11 @@ import { Ban, RotateCcw } from 'lucide-react';
 import {
   useInvitationsList,
   useRevokeInvitation,
-  useReInvite,
   getInvitationStatus,
 } from '@/hooks/useInvitations';
 import type { InvitationStatus } from '@/types/database.types';
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
+import { InvitationForm } from '@/components/settings/InvitationForm';
 
 const statusColors: Record<InvitationStatus, string> = {
   pending: 'bg-blue-100 text-blue-800',
@@ -47,10 +47,9 @@ const statusLabels: Record<InvitationStatus, string> = {
 export function InvitationTable() {
   const { data: invitations = [], isLoading } = useInvitationsList();
   const revokeInvitationMutation = useRevokeInvitation();
-  const reInviteMutation = useReInvite();
   
   const [revokeId, setRevokeId] = useState<string | null>(null);
-  const [reInviteData, setReInviteData] = useState<{ email: string; role: 'admin' | 'petugas' } | null>(null);
+  const [reInviteData, setReInviteData] = useState<{ email: string; role: 'admin' | 'petugas' | 'viewer' } | null>(null);
 
   if (isLoading) {
     return (
@@ -75,13 +74,6 @@ export function InvitationTable() {
     }
   };
 
-  const handleReInvite = async () => {
-    if (reInviteData) {
-      await reInviteMutation.mutateAsync(reInviteData);
-      setReInviteData(null);
-    }
-  };
-
   return (
     <>
       <div className="rounded-md border">
@@ -89,6 +81,7 @@ export function InvitationTable() {
           <TableHeader>
             <TableRow>
               <TableHead>Email</TableHead>
+              <TableHead>Kontak</TableHead>
               <TableHead>Role</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Expires</TableHead>
@@ -105,6 +98,7 @@ export function InvitationTable() {
               return (
                 <TableRow key={invitation.id}>
                   <TableCell className="font-medium">{invitation.email}</TableCell>
+                  <TableCell className="text-xs break-all">{invitation.contact_id || 'Belum tercatat (undangan lama)'}</TableCell>
                   <TableCell>
                     <Badge variant="outline" className="capitalize">
                       {invitation.role}
@@ -138,8 +132,8 @@ export function InvitationTable() {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => setReInviteData({ email: invitation.email, role: invitation.role as 'admin' | 'petugas' })}
-                          disabled={reInviteMutation.isPending}
+                          onClick={() => setReInviteData({ email: invitation.email, role: invitation.role as 'admin' | 'petugas' | 'viewer' })}
+                          disabled={false}
                         >
                           <RotateCcw className="h-4 w-4 mr-1" />
                           Re-invite
@@ -170,21 +164,7 @@ export function InvitationTable() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Re-invite Confirmation Dialog */}
-      <AlertDialog open={!!reInviteData} onOpenChange={() => setReInviteData(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Create New Invitation?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will create a new invitation for {reInviteData?.email} with a fresh 24-hour expiration.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleReInvite}>Create New Invitation</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {reInviteData && <InvitationForm open initialEmail={reInviteData.email} initialRole={reInviteData.role} onClose={() => setReInviteData(null)} />}
     </>
   );
 }

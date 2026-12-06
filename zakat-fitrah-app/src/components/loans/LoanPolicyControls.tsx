@@ -1,3 +1,4 @@
+import { useRegisterSettingsDraft } from '@/components/settings/SettingsDraftContext';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -14,7 +15,7 @@ type Policy = { min_principal: number | null; max_principal: number | null; min_
 const numberOrNull = (value: string) => value.trim() ? Number(value) : null;
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Permintaan tidak berhasil.';
 
-export function LoanPolicyControls({ isAdmin = true }: { isAdmin?: boolean }) {
+export function LoanPolicyControls({ isAdmin = true, externalActions = false }: { isAdmin?: boolean; externalActions?: boolean }) {
   const cache = useQueryClient();
   const [name, setName] = useState('');
   const [min, setMin] = useState(''); const [max, setMax] = useState('');
@@ -22,6 +23,7 @@ export function LoanPolicyControls({ isAdmin = true }: { isAdmin?: boolean }) {
   const [guarantor, setGuarantor] = useState(false);
   const [exceptions, setExceptions] = useState<string[]>([]);
   const [formError,setFormError] = useState('');
+  const [baseline, setBaseline] = useState({ min: '', max: '', minDays: '', maxDays: '', guarantor: false, exceptions: [] as string[] });
   const categories = useQuery({ queryKey: ['loan-categories-all'], queryFn: async () => {
     const { data, error } = await client.from('loan_categories').select('id,name,is_active').order('name');
     if (error) throw error; return (data ?? []) as Category[];
@@ -40,11 +42,13 @@ export function LoanPolicyControls({ isAdmin = true }: { isAdmin?: boolean }) {
     if (error) throw error;
   }, onSuccess: () => { setFormError('');void cache.invalidateQueries({ queryKey: ['loan-policy-active'] }); toast.success('Versi kebijakan baru tersimpan.'); }, onError: error => {const text=errorText(error);setFormError(text);toast.error(text);document.getElementById('loan-policy-min')?.focus();} });
   const current = policy.data;
+  const draft = { min, max, minDays, maxDays, guarantor, exceptions };
+  function restore(values: typeof baseline) { setMin(values.min); setMax(values.max); setMinDays(values.minDays); setMaxDays(values.maxDays); setGuarantor(values.guarantor); setExceptions(values.exceptions); setFormError(''); }
   function loadCurrent() {
-    setMin(current?.min_principal?.toString() ?? ''); setMax(current?.max_principal?.toString() ?? '');
-    setMinDays(current?.min_tenor_days?.toString() ?? ''); setMaxDays(current?.max_tenor_days?.toString() ?? '');
-    setGuarantor(current?.guarantor_required ?? false); setExceptions(current?.permitted_exceptions ?? []);
+    const values = { min: current?.min_principal?.toString() ?? '', max: current?.max_principal?.toString() ?? '', minDays: current?.min_tenor_days?.toString() ?? '', maxDays: current?.max_tenor_days?.toString() ?? '', guarantor: current?.guarantor_required ?? false, exceptions: current?.permitted_exceptions ?? [] };
+    restore(values); setBaseline(values);
   }
+  useRegisterSettingsDraft('pinjaman-policy', externalActions && isAdmin, JSON.stringify(draft) !== JSON.stringify(baseline), save.isPending, async () => { await save.mutateAsync(); setBaseline(draft); }, () => restore(baseline));
   return <section className="space-y-4 rounded border p-4"><h2 className="font-semibold">Kebijakan pinjaman</h2>
     {(policy.error || categories.error) && <p role="alert">Pengaturan tidak dapat dimuat.</p>}
     <p className="text-sm">{current ? `Kebijakan aktif sejak ${loanDateTime(current.created_at)}.` : 'Belum ada batas aktif atau penjamin wajib.'} Setiap penyimpanan membuat versi baru; kolom kosong berarti tanpa batas.</p>
@@ -56,7 +60,7 @@ export function LoanPolicyControls({ isAdmin = true }: { isAdmin?: boolean }) {
     <p className="text-sm">Jenis pengecualian yang diizinkan (masing-masing tetap memerlukan alasan):</p>
     {([['principal','Batas pokok'],['tenor','Batas tenor'],['guarantor','Penjamin wajib']] as const).map(([key,label]) => <label key={key} className="mr-4 inline-flex items-center gap-2 text-sm"><Checkbox checked={exceptions.includes(key)} onCheckedChange={checked => setExceptions(v => checked === true ? [...v, key] : v.filter(x => x !== key))} /> {label}</label>)}
     {formError && <p id="loan-policy-error" role="alert" className="text-destructive">{formError}</p>}
-    <div><Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending?'Menyimpan...':'Simpan versi kebijakan'}</Button></div>
+    {!externalActions && <div><Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending?'Menyimpan...':'Simpan versi kebijakan'}</Button></div>}
     </>}
     <h3 className="font-semibold">Kategori tujuan</h3>{isAdmin && <div className="flex gap-2"><Input aria-label="Nama kategori baru" value={name} onChange={e => setName(e.target.value)} /><Button disabled={category.isPending || !name.trim()} onClick={() => category.mutate({ id: null, name, active: true })}>Tambah</Button></div>}
     {categories.data?.map(item => <div key={item.id} className="flex items-center justify-between gap-2 text-sm"><span>{item.name} · {item.is_active ? 'aktif' : 'nonaktif'}</span>{isAdmin && <Button variant="outline" disabled={category.isPending} onClick={() => category.mutate({ id: item.id, name: item.name, active: !item.is_active })}>{item.is_active ? 'Nonaktifkan' : 'Aktifkan'}</Button>}</div>)}

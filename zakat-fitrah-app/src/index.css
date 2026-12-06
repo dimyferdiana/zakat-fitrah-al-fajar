@@ -4,73 +4,141 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-    --radius: 0.5rem;
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 240 5.3% 26.1%;
-    --sidebar-primary: 240 5.9% 10%;
-    --sidebar-primary-foreground: 0 0% 98%;
-    --sidebar-accent: 240 4.8% 95.9%;
-    --sidebar-accent-foreground: 240 5.9% 10%;
-    --sidebar-border: 220 13% 91%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --background: 255 255 255;
+    --foreground: 9 9 11;
+    --card: 255 255 255;
+    --card-foreground: 9 9 11;
+    --popover: 255 255 255;
+    --popover-foreground: 9 9 11;
+    --primary: 0 122 85;
+    --primary-foreground: 236 253 245;
+    --secondary: 244 244 245;
+    --secondary-foreground: 24 24 27;
+    --muted: 244 244 245;
+    --muted-foreground: 113 113 123;
+    --accent: 244 244 245;
+    --accent-foreground: 24 24 27;
+    --destructive: 231 0 11;
+    --destructive-foreground: 250 250 250;
+    --border: 228 228 231;
+    --input: 228 228 231;
+    --ring: 159 159 169;
+    --radius: 0.45rem;
+    --sidebar-background: var(--sidebar);
+    --sidebar-foreground: 9 9 11;
+    --sidebar-primary: 0 153 102;
+    --sidebar-primary-foreground: 236 253 245;
+    --sidebar-accent: 244 244 245;
+    --sidebar-accent-foreground: 24 24 27;
+    --sidebar-border: 228 228 231;
+    --sidebar-ring: 159 159 169;
+    --chart-1: 94 233 181;
+    --chart-2: 0 188 125;
+    --chart-3: 0 153 102;
+    --chart-4: 0 122 85;
+    --chart-5: 0 96 69;
+    --sidebar: 250 250 250;
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --background: 9 9 11;
+    --foreground: 250 250 250;
+    --card: 24 24 27;
+    --card-foreground: 250 250 250;
+    --popover: 24 24 27;
+    --popover-foreground: 250 250 250;
+    --primary: 0 96 69;
+    --primary-foreground: 236 253 245;
+    --secondary: 39 39 42;
+    --secondary-foreground: 250 250 250;
+    --muted: 39 39 42;
+    --muted-foreground: 159 159 169;
+    --accent: 39 39 42;
+    --accent-foreground: 250 250 250;
+    --destructive: 255 100 103;
+    --destructive-foreground: 250 250 250;
+    --border: 50 50 50;
+    --input: 61 61 61;
+    --ring: 113 113 123;
+    --sidebar-background: var(--sidebar);
+    --sidebar-foreground: 250 250 250;
+    --sidebar-primary: 0 188 125;
+    --sidebar-primary-foreground: 0 44 34;
+    --sidebar-accent: 39 39 42;
+    --sidebar-accent-foreground: 250 250 250;
+    --sidebar-border: 50 50 50;
+    --sidebar-ring: 113 113 123;
+    --chart-1: 94 233 181;
+    --chart-2: 0 188 125;
+    --chart-3: 0 153 102;
+    --chart-4: 0 122 85;
+    --chart-5: 0 96 69;
+    --sidebar: 24 24 27;
   }
 }
 
 @layer base {
   * {
-    border-color: hsl(var(--border));
+    border-color: rgb(var(--border));
   }
   body {
-    background-color: hsl(var(--background));
-    color: hsl(var(--foreground));
+    background-color: rgb(var(--background));
+    color: rgb(var(--foreground));
+  }
+}
+
+/* Settings sections share a quiet, unboxed layout without affecting other pages. */
+[data-settings-content] [data-slot="card"] {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+[data-settings-content] [data-slot="card-header"] {
+  padding: 0 0 1rem;
+}
+[data-settings-content] [data-slot="card-content"] {
+  padding: 0;
+}
+[data-settings-content] :is([data-slot="card-title"], h2) {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+[data-settings-content] .rounded-md.border:has(> div > table) {
+  border: 0;
+  border-radius: 0;
+}
+[data-settings-content] section[id^="settings-pinjaman-"] > :is(section, div).rounded.border {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+/* Extend section separators across the settings panel, including its padding. */
+[data-settings-panel] {
+  container-type: inline-size;
+}
+[data-settings-content] :is(section[id^="settings-"], section[id^="users-"]) + :is(section[id^="settings-"], section[id^="users-"]),
+[data-settings-content] [data-slot="card"] + [data-slot="card"] {
+  position: relative;
+  padding-top: 2rem;
+}
+[data-settings-content] :is(section[id^="settings-"], section[id^="users-"]) + :is(section[id^="settings-"], section[id^="users-"])::before,
+[data-settings-content] [data-slot="card"] + [data-slot="card"]::before {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: calc(100cqw + 2rem);
+  height: 1px;
+  transform: translateX(-50%);
+  background: rgb(var(--border));
+  content: "";
+}
+@media (min-width: 640px) {
+  [data-settings-content] :is(section[id^="settings-"], section[id^="users-"]) + :is(section[id^="settings-"], section[id^="users-"])::before,
+  [data-settings-content] [data-slot="card"] + [data-slot="card"]::before {
+    width: calc(100cqw + 3rem);
   }
 }

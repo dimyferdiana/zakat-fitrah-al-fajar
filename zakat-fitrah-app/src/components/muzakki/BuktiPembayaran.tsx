@@ -27,6 +27,7 @@ interface Muzakki {
 
 interface PembayaranZakat {
   id: string;
+  identitas_snapshot?: { nama: string; alamat?: string | null; no_telp?: string | null } | null;
   muzakki_id: string;
   muzakki: Muzakki;
   tahun_zakat_id: string;
@@ -43,7 +44,8 @@ interface BuktiPembayaranProps {
   data: PembayaranZakat;
 }
 
-export function BuktiPembayaran({ open, onOpenChange, data }: BuktiPembayaranProps) {
+export function BuktiPembayaran({ open, onOpenChange, data: sourceData }: BuktiPembayaranProps) {
+  const data = { ...sourceData, muzakki: sourceData.identitas_snapshot ? { ...sourceData.muzakki, nama_kk: sourceData.identitas_snapshot.nama, alamat: sourceData.identitas_snapshot.alamat ?? '', no_telp: sourceData.identitas_snapshot.no_telp ?? null } : sourceData.muzakki };
   const contentRef = useRef<HTMLDivElement>(null);
   const [sedekahAmount, setSedekahAmount] = useState<number | null>(null);
 
@@ -321,6 +323,7 @@ export function BuktiPembayaran({ open, onOpenChange, data }: BuktiPembayaranPro
     );
 
     // Save PDF
+    if (data.muzakki && !data.identitas_snapshot) { doc.setFontSize(6); doc.text('Identitas asli tidak tersedia; menggunakan profil terkini.', pageWidth / 2, pageHeight - 5, { align: 'center' }); }
     doc.save(`bukti-zakat-${data.muzakki.nama_kk.replace(/\s+/g, '-')}.pdf`);
   };
 
@@ -337,6 +340,7 @@ export function BuktiPembayaran({ open, onOpenChange, data }: BuktiPembayaranPro
 
           {/* Print Content */}
           <ReceiptShell ref={contentRef} title="BUKTI PEMBAYARAN ZAKAT FITRAH">
+            {data.muzakki && !data.identitas_snapshot && <p className="text-xs">Identitas asli tidak tersedia; menggunakan profil terkini.</p>}
 
             {/* Receipt Info */}
             <div className="text-xs space-y-1">

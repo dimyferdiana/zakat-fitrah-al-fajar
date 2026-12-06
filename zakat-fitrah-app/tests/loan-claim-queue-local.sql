@@ -15,6 +15,12 @@ BEGIN
     VALUES (v_actor, 'Petugas Uji', v_actor::text || '@example.test', 'admin', true);
   INSERT INTO public.muzakki(id, nama_kk, nama_lengkap, alamat, jenis_identitas, identitas_terverifikasi)
     VALUES (v_person, 'Nasabah Uji', 'Nasabah Uji', 'Alamat Uji', 'individu', true);
+  -- Identitas dan akun sintetis mengikuti prasyarat Kontak yang berlaku.
+  PERFORM set_config('request.jwt.claim.sub',v_actor::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_actor,'session_id',v_actor)::text,true);
+  INSERT INTO public.contacts(id,full_name) VALUES(v_person,'Nasabah fixture');
+  INSERT INTO public.contact_source_mappings(source_system,source_table,source_id,source_version,source_kind,status,contact_id) VALUES('legacy','muzakki',v_person::text,'fixture','individual','linked',v_person);
+  INSERT INTO public.contact_account_links(auth_user_id,contact_id,created_by,reason) VALUES(v_customer_user,v_person,v_actor,'Fixture regresi');
   INSERT INTO public.loan_customers(id, person_id, auth_user_id, created_by) VALUES (v_customer, v_person, v_customer_user, v_actor);
   INSERT INTO public.loans(id, loan_number, customer_id, purpose, principal, status, disbursement_date, created_by)
     VALUES (v_loan, 'TEST-' || v_loan::text, v_customer, 'Uji', 1000, 'active', v_today, v_actor);

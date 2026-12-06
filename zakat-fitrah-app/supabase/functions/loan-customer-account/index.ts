@@ -7,6 +7,11 @@ const cors = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
+async function retryBinding(secret:string,scope:string,password:string):Promise<string> {
+  const enc=new TextEncoder();const key=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const bytes=new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(`customer\u0000${scope}\u0000${password}`)));
+  return Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('');
+}
 
 function response(status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
@@ -23,7 +28,6 @@ Deno.serve(async req => {
 
   const userClient = createClient(url, anonKey, { global: { headers: { Authorization: token } }, auth: { persistSession: false } });
   const adminClient = createClient(url, serviceKey, { auth: { persistSession: false } });
-  let createdUserId: string | null = null;
   try {
     const { data: authData, error: authError } = await userClient.auth.getUser();
     if (authError || !authData.user) return response(401, { error: 'Sesi tidak valid.' });
@@ -61,27 +65,30 @@ Deno.serve(async req => {
         typeof password !== 'string' || password.length < 8 || password.length > 72) {
       return response(400, { error: 'Nasabah, email, dan password minimal 8 karakter wajib diisi.' });
     }
-    const { data: customer, error: customerError } = await userClient.from('loan_customers')
-      .select('id, auth_user_id, is_active').eq('id', customerId).maybeSingle();
-    if (customerError || !customer || !customer.is_active) return response(404, { error: 'Nasabah tidak ditemukan atau tidak aktif.' });
-    if (customer.auth_user_id) return response(409, { error: 'Nasabah sudah memiliki akun.' });
-
-    const { data: created, error: createError } = await adminClient.auth.admin.createUser({
-      email: email.trim().toLowerCase(), password, email_confirm: true,
-    });
-    if (createError || !created.user) return response(400, { error: 'Akun tidak dapat dibuat. Periksa email dan kebijakan password.' });
-    createdUserId = created.user.id;
-    const { error: linkError } = await userClient.rpc('loan_link_customer_account', { p_customer_id: customerId, p_auth_user_id: created.user.id });
-    if (linkError) {
-      // Only the account created by this request is eligible for compensation.
-      const { error: rollbackError } = await adminClient.auth.admin.deleteUser(created.user.id);
-      return response(rollbackError ? 500 : 409, { error: rollbackError ? 'Akun perlu diperiksa admin sebelum mencoba kembali.' : 'Akun tidak dapat ditautkan. Periksa data nasabah.' });
+    const normalizedEmail = email.trim().toLowerCase();
+    const binding = await retryBinding(serviceKey, `${customerId}\u0000${normalizedEmail}`, password);
+    const begin = () => userClient.rpc('contact_customer_account_begin_bound_v1', { p_customer: customerId, p_email: normalizedEmail, p_binding: binding });
+    let { data: operation, error: beginError } = await begin();
+    if (beginError || !operation) return response(409, { error: beginError?.message?.includes('REQUEST_MISMATCH') ? 'Gunakan password yang sama seperti percobaan pertama atau hubungi admin.' : 'Pembuatan akun belum dapat dimulai. Tinjau Kontak nasabah dan akun yang sudah ada.' });
+    if (operation.status === 'completed') return response(200, { success: true, customerId });
+    let userId = operation.user_id as string | null;
+    if (!userId) {
+      const { data: created, error: createError } = await adminClient.auth.admin.createUser({
+        email: normalizedEmail, password, email_confirm: true, app_metadata: { contact_customer_operation: operation.operation_id },
+      });
+      if (!createError && created?.user) userId = created.user.id;
+      else {
+        const retried = await begin(); operation = retried.data; beginError = retried.error;
+        if (!beginError && operation?.status === 'completed') return response(200, { success: true, customerId });
+        userId = operation?.user_id ?? null;
+        if (!userId) return response(503, { error: 'Pembuatan belum selesai. Ulangi dengan email dan password yang sama.' });
+      }
     }
-    createdUserId = null;
+    const { error: finishError } = await userClient.rpc('contact_customer_account_finish_v1', { p_operation: operation.operation_id, p_user: userId });
+    if (finishError) return response(503, { error: 'Pembuatan belum selesai. Ulangi dengan email dan password yang sama.' });
     return response(201, { success: true, customerId });
   } catch {
     // Never log request bodies, passwords, service keys or authentication tokens.
-    if (createdUserId) await adminClient.auth.admin.deleteUser(createdUserId).catch(() => undefined);
     return response(500, { error: 'Pembuatan akun gagal. Coba lagi atau hubungi administrator.' });
   }
 });

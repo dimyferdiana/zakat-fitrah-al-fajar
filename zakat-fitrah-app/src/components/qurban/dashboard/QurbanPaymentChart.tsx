@@ -67,7 +67,7 @@ export function QurbanPaymentChart({ stats }: QurbanPaymentChartProps) {
                   <span className="text-muted-foreground">Lunas</span>
                 </span>
                 <span className="font-medium">
-                  {stats.lunasCount} peserta ({formatCurrency(stats.lunasNominal)})
+                  {stats.lunasCount} share ({formatCurrency(stats.lunasNominal)})
                 </span>
               </div>
               <div className="flex justify-between items-center">
@@ -79,7 +79,7 @@ export function QurbanPaymentChart({ stats }: QurbanPaymentChartProps) {
                   <span className="text-muted-foreground">Belum Bayar</span>
                 </span>
                 <span className="font-medium">
-                  {stats.belumBayarCount} peserta ({formatCurrency(stats.belumBayarNominal)})
+                  {stats.belumBayarCount} share ({formatCurrency(stats.belumBayarNominal)})
                 </span>
               </div>
             </div>

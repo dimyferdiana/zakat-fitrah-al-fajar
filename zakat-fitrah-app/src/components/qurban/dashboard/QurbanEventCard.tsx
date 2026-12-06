@@ -53,8 +53,12 @@ export function QurbanEventCard({ stats }: QurbanEventCardProps) {
             <p className="font-medium">{stats.kambingCount} ekor</p>
           </div>
           <div>
-            <span className="text-muted-foreground">Peserta</span>
-            <p className="font-medium">{stats.pesertaCount} orang</p>
+            <span className="text-muted-foreground">Share terisi</span>
+            <p className="font-medium">{stats.pesertaCount} share</p>
+          </div>
+          <div>
+            <span className="text-muted-foreground">Peserta unik terhubung</span>
+            <p className="font-medium">{stats.uniqueParticipants} orang{stats.unmappedShares > 0 ? ` · ${stats.unmappedShares} share belum dipetakan` : ''}</p>
           </div>
           <div>
             <span className="text-muted-foreground">Nominal Lunas</span>

@@ -1,15 +1,13 @@
-import { useState, useMemo } from 'react'
-import { format } from 'date-fns'
-import { id } from 'date-fns/locale'
-import { CalendarIcon, Search, CheckCircle2, AlertCircle, Eye, Download, X } from 'lucide-react'
+import { useState, useMemo, useRef } from 'react'
+import { Search, CheckCircle2, AlertCircle, Eye, Download, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Calendar } from '@/components/ui/calendar'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { useAuth } from '@/lib/auth'
 import {
   Dialog,
   DialogContent,
@@ -33,10 +31,10 @@ import {
 } from '@/components/ui/table'
 import {
   useQurbanMuzakkiDistributionStatus,
-  useGeneratePengurbanDistributionCoupons,
   useMuzakkiDistributionCoupons,
   fetchMuzakkiDistributionCouponsForIds,
   useQurbanCouponCounts,
+  useCancelCoupon,
   type MuzakkiDistributionStatus,
 } from '@/hooks/useQurbanCoupons'
 import { CouponDetailDialog } from '@/components/qurban/CouponDetailDialog'
@@ -52,12 +50,14 @@ interface PengurbanCouponPanelProps {
 type StatusFilter = 'all' | 'complete' | 'missing'
 
 export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPanelProps) {
+  const { hasRole } = useAuth()
+  const canCancel = hasRole(['admin', 'petugas'])
+  const cancelMutation = useCancelCoupon()
+  const cancelRequest = useRef(crypto.randomUUID())
+  const [cancelTarget, setCancelTarget] = useState<QurbanCoupon | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
-  const [expiryDate, setExpiryDate] = useState<Date | undefined>(
-    new Date('2026-05-29T23:59:59+07:00')
-  )
-  const [calendarOpen, setCalendarOpen] = useState(false)
   const [viewCouponsFor, setViewCouponsFor] = useState<MuzakkiDistributionStatus | null>(null)
   const [viewCoupon, setViewCoupon] = useState<QurbanCoupon | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
@@ -72,7 +72,6 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
   const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 })
 
   const { data: muzakkiList = [], isLoading } = useQurbanMuzakkiDistributionStatus(eventId)
-  const generateMutation = useGeneratePengurbanDistributionCoupons()
   const { data: selectedMuzakkiCoupons = [], isLoading: couponsLoading } = useMuzakkiDistributionCoupons(
     eventId,
     viewCouponsFor?.muzakki_id ?? null
@@ -104,24 +103,6 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
   const totalCouponsRedeemed = pengurbanCounts?.redeemed ?? 0
   const totalCouponsAll = pengurbanCounts?.total ?? 0
   const kuponProgressPercent = totalCouponsAll > 0 ? Math.round((totalCouponsRedeemed / totalCouponsAll) * 100) : 0
-
-  const handleGenerateAll = async () => {
-    if (!expiryDate || missingList.length === 0) return
-    await generateMutation.mutateAsync({
-      eventId,
-      items: missingList.map((m) => ({ muzakkiId: m.muzakki_id, count: m.deficit })),
-      expiresAt: expiryDate.toISOString(),
-    })
-  }
-
-  const handleGenerateSingle = async (m: MuzakkiDistributionStatus) => {
-    if (!expiryDate || m.deficit === 0) return
-    await generateMutation.mutateAsync({
-      eventId,
-      items: [{ muzakkiId: m.muzakki_id, count: m.deficit }],
-      expiresAt: expiryDate.toISOString(),
-    })
-  }
 
   const selectedCouponCount = useMemo(
     () => muzakkiList
@@ -158,7 +139,7 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
       const coupons = await fetchMuzakkiDistributionCouponsForIds(eventId, ids)
       const items: BulkDownloadItem[] = coupons.map((c) => {
         const muzakki = muzakkiList.find((m) => m.muzakki_id === c.recipient_id)
-        return { coupon: c, recipientName: muzakki?.nama_kk ?? '—', eventName }
+        return { coupon: c, recipientName: c.document_identity?.identity_name ?? muzakki?.nama_kk ?? 'Identitas belum ditinjau', eventName }
       })
       if (items.length === 0) {
         toast.info('Tidak ada kupon aktif untuk pengurban yang dipilih')
@@ -179,6 +160,14 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
     return <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50">Kambing</Badge>
   }
 
+  const confirmCancel = async () => {
+    if (!cancelTarget || !cancelReason.trim()) return
+    try {
+      await cancelMutation.mutateAsync({ couponId: cancelTarget.id, eventId, reason: cancelReason.trim(), requestId: cancelRequest.current })
+      setCancelTarget(null); setCancelReason(''); cancelRequest.current = crypto.randomUUID()
+    } catch { /* Retain the request ID for a safe retry. */ }
+  }
+
   return (
     <div className="space-y-5">
       {/* Progress: distribusi + kupon side by side */}
@@ -186,7 +175,7 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
         {/* Distribusi progress */}
         <div className="rounded-lg border p-4 space-y-3">
           <div className="flex items-center justify-between text-sm">
-            <span className="font-medium">Progress Distribusi Kupon</span>
+          <span className="font-medium">Perkiraan kuota awal pengurban</span>
             <span className="text-muted-foreground text-right">
               {completePengurban} dari {totalPengurban} ({totalCouponsGenerated} kupon) pengurban sudah lengkap
             </span>
@@ -236,35 +225,9 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
           </SelectContent>
         </Select>
 
-        <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-          <PopoverTrigger asChild>
-            <Button variant="outline" className="justify-start text-left font-normal min-w-[180px]">
-              <CalendarIcon className="mr-2 h-4 w-4" />
-              {expiryDate ? format(expiryDate, 'dd MMM yyyy', { locale: id }) : 'Tgl berlaku...'}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-auto p-0" align="start">
-            <Calendar
-              mode="single"
-              selected={expiryDate}
-              onSelect={(d) => { setExpiryDate(d); setCalendarOpen(false) }}
-              initialFocus
-            />
-          </PopoverContent>
-        </Popover>
-
-        {missingList.length > 0 && (
-          <Button
-            onClick={handleGenerateAll}
-            disabled={!expiryDate || generateMutation.isPending}
-            className="ml-auto"
-          >
-            {generateMutation.isPending
-              ? 'Membuat...'
-              : `Generate Semua (${totalDeficit} kupon untuk ${missingList.length} pengurban)`}
-          </Button>
-        )}
+        <p className="text-sm text-muted-foreground">Terbitkan kupon melalui tab Hak penerima. Angka di sini adalah perkiraan awal dan tidak mencakup penyesuaian pengurus.</p>
       </div>
+
 
       {/* Table */}
       <div className="rounded-md border">
@@ -325,7 +288,7 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
-                      {m.currentCount > 0 && (
+                      {(
                         <Button
                           size="sm"
                           variant="outline"
@@ -335,16 +298,7 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
                           Lihat Kupon
                         </Button>
                       )}
-                      {m.deficit > 0 ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleGenerateSingle(m)}
-                          disabled={!expiryDate || generateMutation.isPending}
-                        >
-                          +{m.deficit} Kupon
-                        </Button>
-                      ) : (
+                      {m.deficit === 0 && (
                         <span className="text-xs text-muted-foreground">Lengkap</span>
                       )}
                     </div>
@@ -389,9 +343,9 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
                     <p className="font-mono text-sm font-medium">{c.coupon_number}</p>
                     <p className="text-xs text-muted-foreground capitalize">{c.status}</p>
                   </div>
-                  <Button size="sm" variant="outline" onClick={() => setViewCoupon(c)}>
+                  <div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => setViewCoupon(c)}>
                     Lihat Kupon
-                  </Button>
+                  </Button>{canCancel && c.status === 'active' && <Button size="sm" variant="outline" onClick={() => { cancelRequest.current = crypto.randomUUID(); setCancelReason(''); setCancelTarget(c) }}>Batalkan</Button>}</div>
                 </div>
               ))
             )}
@@ -399,11 +353,16 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
         </DialogContent>
       </Dialog>
 
+      <AlertDialog open={!!cancelTarget} onOpenChange={open => { if (!open) setCancelTarget(null) }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Batalkan kupon pengurban?</AlertDialogTitle><AlertDialogDescription>Kupon {cancelTarget?.coupon_number} akan dibatalkan. Kupon yang sudah ditebus tidak dapat dibatalkan.</AlertDialogDescription></AlertDialogHeader>
+        <label className="block text-sm">Alasan pembatalan<Input value={cancelReason} onChange={event => { setCancelReason(event.target.value); cancelRequest.current = crypto.randomUUID() }} /></label>
+        <AlertDialogFooter><AlertDialogCancel>Batal</AlertDialogCancel><AlertDialogAction disabled={!cancelReason.trim() || cancelMutation.isPending} onClick={event => { event.preventDefault(); void confirmCancel() }}>Batalkan kupon</AlertDialogAction></AlertDialogFooter>
+      </AlertDialogContent></AlertDialog>
+
       <CouponDetailDialog
         open={!!viewCoupon}
         onOpenChange={(open) => !open && setViewCoupon(null)}
         coupon={viewCoupon}
-        recipientName={viewCouponsFor?.nama_kk ?? ''}
+        recipientName={viewCoupon?.document_identity?.identity_name ?? 'Identitas belum ditinjau'}
         eventName={eventName}
       />
 
@@ -421,13 +380,13 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
                 : 'Memuat...'
               : 'Download Kupon'}
           </Button>
-          <button
+          <Button type="button" variant="ghost" size="icon"
             onClick={() => setSelectedMuzakkiIds(new Set())}
             className="text-muted-foreground hover:text-foreground transition-colors"
             aria-label="Batal pilih"
           >
             <X className="h-4 w-4" />
-          </button>
+          </Button>
         </div>
       )}
 
@@ -435,11 +394,12 @@ export function PengurbanCouponPanel({ eventId, eventName }: PengurbanCouponPane
         <BulkCouponDownloader
           items={bulkItems}
           onProgress={(done, total) => setBulkProgress({ done, total })}
-          onDone={() => {
+          onDone={({ saved, failed }) => {
             setBulkDownloading(false)
             setBulkItems([])
             setSelectedMuzakkiIds(new Set())
-            toast.success(`${bulkProgress.total} kupon berhasil diunduh`)
+            if (failed) toast.warning(`${saved} kupon diunduh; ${failed} gagal atau perlu ditinjau.`)
+            else toast.success(`${saved} kupon berhasil diunduh`)
           }}
         />
       )}

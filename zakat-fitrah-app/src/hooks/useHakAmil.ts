@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { toast } from 'sonner';
 import { offlineStore } from '@/lib/offlineStore';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { RekonsiliasiKategori } from '@/hooks/useRekonsiliasi';
 
 const OFFLINE_MODE = import.meta.env.VITE_OFFLINE_MODE === 'true';
 import type {
@@ -34,6 +36,7 @@ export interface HakAmilKategoriSummary {
 }
 
 export interface HakAmilSummary {
+  rekonsiliasi_belum_ditinjau?: { count: number; uang: number; beras: number };
   categories: HakAmilKategoriSummary[];
   grand_total_bruto: number;
   grand_total_rekonsiliasi: number;
@@ -78,6 +81,7 @@ interface HakAmilPembayaranRow {
   jumlah_beras_kg: number | null;
   tanggal_bayar?: string;
 }
+interface HakAmilRekonsiliasiRow { tanggal: string; jenis: 'uang' | 'beras'; kategori: RekonsiliasiKategori | null; jumlah: number; jumlah_catatan: number }
 
 // =========================================
 // QUERY: Get Hak Amil Config by Tahun Zakat
@@ -228,7 +232,7 @@ export function getDateRangeForPeriod(period: HakAmilPeriod): HakAmilPeriodRange
   const now = new Date();
   const year = now.getFullYear();
   const month = now.getMonth(); // 0-indexed
-  const fmt = (d: Date) => d.toISOString().split('T')[0];
+  const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
   if (period === 'this_month') {
     const start = new Date(year, month, 1);
@@ -366,7 +370,7 @@ export function useHakAmilMonthlyTrend(tahunZakatId?: string, year?: number) {
         });
       }
 
-      const { persenReference, berasToRp, pembayaranZakat, pemasukanUang, pemasukanBeras } =
+      const { persenReference, basisMode, pembayaranZakat, pemasukanUang, pemasukanBeras, rekonsiliasi } =
         await fetchOnlineHakAmilSourceData(tahunZakatId, `${year}-01-01`, `${year}-12-31`);
 
       return Array.from({ length: 12 }, (_, i) => {
@@ -374,7 +378,8 @@ export function useHakAmilMonthlyTrend(tahunZakatId?: string, year?: number) {
         const key = `${year}-${m.toString().padStart(2, '0')}`;
         const monthlySummary = buildHakAmilSummaryFromTransactions({
           persenReference,
-          berasToRp,
+          basisMode,
+          rekonsiliasi: rekonsiliasi.filter(r => r.tanggal.startsWith(key)),
           pembayaranZakat: pembayaranZakat.filter((p) => p.tanggal_bayar?.startsWith(key)),
           pemasukanUang: pemasukanUang.filter((p) => p.tanggal?.startsWith(key)),
           pemasukanBeras: pemasukanBeras.filter((p) => p.tanggal?.startsWith(key)),
@@ -396,6 +401,43 @@ export function useHakAmilMonthlyTrend(tahunZakatId?: string, year?: number) {
       });
     },
     enabled: !!tahunZakatId && !!year,
+  });
+}
+
+export function useHakAmilRangeTrend(tahunZakatId?: string, startDate?: string, endDate?: string) {
+  return useQuery({
+    queryKey: ['hak-amil-range-trend', tahunZakatId, startDate, endDate],
+    enabled: !!tahunZakatId && !!startDate && !!endDate,
+    queryFn: async (): Promise<HakAmilMonthlyPoint[]> => {
+      if (!tahunZakatId || !startDate || !endDate) return [];
+      const source = OFFLINE_MODE ? null : await fetchOnlineHakAmilSourceData(tahunZakatId, startDate, endDate);
+      const cfg = offlineStore.hakAmilConfigs.find(c => c.tahun_zakat_id === tahunZakatId) ?? null;
+      const start = new Date(`${startDate.slice(0, 7)}-01T12:00:00`);
+      const last = endDate.slice(0, 7);
+      if (!Number.isFinite(start.getTime())) return [];
+      const points: HakAmilMonthlyPoint[] = [];
+      while (true) {
+        const key = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}`;
+        if (key > last) break;
+        const inside = (date?: string) => !!date && date.startsWith(key) && date >= startDate && date <= endDate;
+        const summary = source ? buildHakAmilSummaryFromTransactions({
+          persenReference: source.persenReference, basisMode: source.basisMode,
+          rekonsiliasi: source.rekonsiliasi.filter(r => inside(r.tanggal)),
+          pembayaranZakat: source.pembayaranZakat.filter(p => inside(p.tanggal_bayar)),
+          pemasukanUang: source.pemasukanUang.filter(p => inside(p.tanggal)),
+          pemasukanBeras: source.pemasukanBeras.filter(p => inside(p.tanggal)),
+        }) : computeOfflineHakAmilSummary(tahunZakatId, cfg,
+          offlineStore.pemasukanUang.filter(p => p.tahun_zakat_id === tahunZakatId && inside(p.tanggal)),
+          offlineStore.pemasukanBeras.filter(p => p.tahun_zakat_id === tahunZakatId && inside(p.tanggal)),
+          offlineStore.pembayaran.filter(p => p.tahun_zakat_id === tahunZakatId && inside(p.tanggal_bayar)));
+        const cat = Object.fromEntries(summary.categories.map(c => [c.kategori, c.nominal_hak_amil]));
+        points.push({ month: start.toLocaleDateString('id-ID', { month: 'short', year: 'numeric' }), monthKey: key,
+          zakat_fitrah: cat.zakat_fitrah ?? 0, zakat_maal: cat.zakat_maal ?? 0, infak: cat.infak ?? 0, fidyah: cat.fidyah ?? 0,
+          beras: cat.beras ?? 0, beras_kg: summary.beras_metrics?.nominal_hak_amil_kg ?? 0, total: summary.grand_total_hak_amil });
+        start.setMonth(start.getMonth() + 1);
+      }
+      return points;
+    },
   });
 }
 
@@ -511,26 +553,16 @@ async function fetchOnlineHakAmilSourceData(
   endDate?: string
 ): Promise<{
   persenReference: HakAmilPersenReference;
-  berasToRp: number;
+  basisMode: HakAmilBasisMode;
+  rekonsiliasi: HakAmilRekonsiliasiRow[];
   pembayaranZakat: HakAmilPembayaranRow[];
   pemasukanUang: HakAmilPemasukanUangRow[];
   pemasukanBeras: HakAmilPemasukanBerasRow[];
 }> {
-  const [configRes, tahunRes] = await Promise.all([
-    supabase
-      .from('hak_amil_configs')
-      .select('persen_zakat_fitrah, persen_zakat_maal, persen_infak, persen_fidyah, persen_beras')
-      .eq('tahun_zakat_id', tahunZakatId)
-      .maybeSingle(),
-    supabase
-      .from('tahun_zakat')
-      .select('nilai_beras_kg, nilai_uang_rp')
-      .eq('id', tahunZakatId)
-      .maybeSingle(),
-  ]);
-
+  const configRes = await supabase.from('hak_amil_configs')
+    .select('basis_mode, persen_zakat_fitrah, persen_zakat_maal, persen_infak, persen_fidyah, persen_beras')
+    .eq('tahun_zakat_id', tahunZakatId).maybeSingle();
   if (configRes.error) throw configRes.error;
-  if (tahunRes.error) throw tahunRes.error;
 
   const persenReference: HakAmilPersenReference = {
     zakat_fitrah: Number((configRes.data as { persen_zakat_fitrah?: number } | null)?.persen_zakat_fitrah ?? 12.5),
@@ -539,10 +571,6 @@ async function fetchOnlineHakAmilSourceData(
     fidyah: Number((configRes.data as { persen_fidyah?: number } | null)?.persen_fidyah ?? 0),
     beras: Number((configRes.data as { persen_beras?: number } | null)?.persen_beras ?? 0),
   };
-
-  const nilaiBerasKg = Number((tahunRes.data as { nilai_beras_kg?: number } | null)?.nilai_beras_kg ?? 0);
-  const nilaiUangRp = Number((tahunRes.data as { nilai_uang_rp?: number } | null)?.nilai_uang_rp ?? 0);
-  const berasToRp = nilaiBerasKg > 0 ? nilaiUangRp / nilaiBerasKg : 0;
 
   let pembayaranQuery = supabase
     .from('pembayaran_zakat')
@@ -568,37 +596,50 @@ async function fetchOnlineHakAmilSourceData(
     pemasukanBerasQuery = pemasukanBerasQuery.lte('tanggal', endDate);
   }
 
-  const [pembayaranRes, pemasukanUangRes, pemasukanBerasRes] = await Promise.all([
-    pembayaranQuery,
-    pemasukanUangQuery,
-    pemasukanBerasQuery,
+  const collect = async <T,>(fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> => {
+    const rows: T[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await fetchPage(from, from + 999);
+      if (error) throw error;
+      rows.push(...(data ?? []));
+      if (!data || data.length < 1000) return rows;
+    }
+  };
+  pembayaranQuery = pembayaranQuery.order('id');
+  pemasukanUangQuery = pemasukanUangQuery.order('id');
+  pemasukanBerasQuery = pemasukanBerasQuery.order('id');
+  const [pembayaranZakat, pemasukanUang, pemasukanBeras, reconciliationResult] = await Promise.all([
+    collect((from, to) => pembayaranQuery.range(from, to)),
+    collect((from, to) => pemasukanUangQuery.range(from, to)),
+    collect((from, to) => pemasukanBerasQuery.range(from, to)),
+    (supabase as unknown as SupabaseClient).rpc('rekonsiliasi_summary_v1', { p_year: tahunZakatId, p_start: startDate ?? null, p_end: endDate ?? null }),
   ]);
-
-  if (pembayaranRes.error) throw pembayaranRes.error;
-  if (pemasukanUangRes.error) throw pemasukanUangRes.error;
-  if (pemasukanBerasRes.error) throw pemasukanBerasRes.error;
+  if (reconciliationResult.error) throw reconciliationResult.error;
 
   return {
     persenReference,
-    berasToRp,
-    pembayaranZakat: (pembayaranRes.data || []) as HakAmilPembayaranRow[],
-    pemasukanUang: (pemasukanUangRes.data || []) as HakAmilPemasukanUangRow[],
-    pemasukanBeras: (pemasukanBerasRes.data || []) as HakAmilPemasukanBerasRow[],
+    basisMode: (configRes.data?.basis_mode ?? 'net_after_reconciliation') as HakAmilBasisMode,
+    rekonsiliasi: (reconciliationResult.data ?? []) as HakAmilRekonsiliasiRow[],
+    pembayaranZakat: pembayaranZakat as HakAmilPembayaranRow[],
+    pemasukanUang: pemasukanUang as HakAmilPemasukanUangRow[],
+    pemasukanBeras: pemasukanBeras as HakAmilPemasukanBerasRow[],
   };
 }
 
-function buildHakAmilSummaryFromTransactions({
+export function buildHakAmilSummaryFromTransactions({
   persenReference,
-  berasToRp,
   pembayaranZakat,
   pemasukanUang,
   pemasukanBeras,
+  rekonsiliasi = [],
+  basisMode = 'net_after_reconciliation',
 }: {
   persenReference: HakAmilPersenReference;
-  berasToRp: number;
   pembayaranZakat: HakAmilPembayaranRow[];
   pemasukanUang: HakAmilPemasukanUangRow[];
   pemasukanBeras: HakAmilPemasukanBerasRow[];
+  rekonsiliasi?: HakAmilRekonsiliasiRow[];
+  basisMode?: HakAmilBasisMode;
 }): HakAmilSummary {
   const allCategories: HakAmilKategori[] = ['zakat_fitrah', 'zakat_maal', 'infak', 'fidyah', 'beras'];
 
@@ -609,15 +650,17 @@ function buildHakAmilSummaryFromTransactions({
     infak_sedekah_uang: 'infak',
   };
 
-  const berasMapping: Record<string, HakAmilKategori> = {
-    zakat_fitrah_beras: 'zakat_fitrah',
-    maal_beras: 'zakat_maal',
-    fidyah_beras: 'fidyah',
-    infak_sedekah_beras: 'infak',
-  };
-
   const brutoMap: Record<string, number> = {};
   let berasBrutoKg = 0;
+  let berasAdjustment = 0;
+  const adjustments: Record<string, number> = {};
+  const unreviewed = { count: 0, uang: 0, beras: 0 };
+  for (const row of rekonsiliasi) {
+    const amount = Number(row.jumlah || 0);
+    if (!row.kategori) { unreviewed.count += Number(row.jumlah_catatan || 0); unreviewed[row.jenis] += amount; }
+    else if (row.jenis === 'beras') berasAdjustment += amount;
+    else adjustments[row.kategori] = (adjustments[row.kategori] ?? 0) + amount;
+  }
 
   pemasukanUang.forEach((p) => {
     const cat = uangMapping[p.kategori];
@@ -625,8 +668,6 @@ function buildHakAmilSummaryFromTransactions({
   });
 
   pemasukanBeras.forEach((p) => {
-    const cat = berasMapping[p.kategori];
-    if (cat) brutoMap[cat] = (brutoMap[cat] ?? 0) + Number(p.jumlah_beras_kg || 0) * berasToRp;
     berasBrutoKg += Number(p.jumlah_beras_kg || 0);
   });
 
@@ -635,34 +676,33 @@ function buildHakAmilSummaryFromTransactions({
       brutoMap.zakat_fitrah = (brutoMap.zakat_fitrah ?? 0) + Number(p.jumlah_uang_rp || 0);
     }
     if (p.jenis_zakat === 'beras') {
-      brutoMap.zakat_fitrah = (brutoMap.zakat_fitrah ?? 0) + Number(p.jumlah_beras_kg || 0) * berasToRp;
       berasBrutoKg += Number(p.jumlah_beras_kg || 0);
     }
   });
 
-  brutoMap.beras = berasBrutoKg * berasToRp;
 
   const categories: HakAmilKategoriSummary[] = allCategories.map((kategori) => {
     const total_bruto = brutoMap[kategori] ?? 0;
-    const total_rekonsiliasi = 0;
-    const total_neto = total_bruto;
+    const total_rekonsiliasi = adjustments[kategori] ?? 0;
+    const total_neto = total_bruto + total_rekonsiliasi;
     const persen_hak_amil = persenReference[kategori] ?? 0;
-    const nominal_hak_amil = Math.round((total_neto * persen_hak_amil) / 100);
+    const nominal_hak_amil = Math.round(((basisMode === 'gross_before_reconciliation' ? total_bruto : total_neto) * persen_hak_amil) / 100);
     return { kategori, total_bruto, total_rekonsiliasi, total_neto, persen_hak_amil, nominal_hak_amil };
   });
 
   return {
     categories,
     grand_total_bruto: categories.reduce((sum, c) => sum + c.total_bruto, 0),
-    grand_total_rekonsiliasi: 0,
+    grand_total_rekonsiliasi: categories.reduce((sum, c) => sum + c.total_rekonsiliasi, 0),
     grand_total_neto: categories.reduce((sum, c) => sum + c.total_neto, 0),
     grand_total_hak_amil: categories.reduce((sum, c) => sum + c.nominal_hak_amil, 0),
     beras_metrics: {
       total_bruto_kg: berasBrutoKg,
-      total_rekonsiliasi_kg: 0,
-      total_neto_kg: berasBrutoKg,
-      nominal_hak_amil_kg: berasBrutoKg * ((persenReference.beras ?? 0) / 100),
+      total_rekonsiliasi_kg: berasAdjustment,
+      total_neto_kg: berasBrutoKg + berasAdjustment,
+      nominal_hak_amil_kg: (basisMode === 'gross_before_reconciliation' ? berasBrutoKg : berasBrutoKg + berasAdjustment) * ((persenReference.beras ?? 0) / 100),
     },
+    rekonsiliasi_belum_ditinjau: unreviewed,
     coverage_debug: {
       pembayaran_zakat_count: pembayaranZakat.length,
       pemasukan_uang_count: pemasukanUang.length,
@@ -676,12 +716,13 @@ async function fetchOnlineHakAmilSummary(
   startDate?: string,
   endDate?: string
 ): Promise<HakAmilSummary> {
-  const { persenReference, berasToRp, pembayaranZakat, pemasukanUang, pemasukanBeras } =
+  const { persenReference, basisMode, pembayaranZakat, pemasukanUang, pemasukanBeras, rekonsiliasi } =
     await fetchOnlineHakAmilSourceData(tahunZakatId, startDate, endDate);
 
   return buildHakAmilSummaryFromTransactions({
     persenReference,
-    berasToRp,
+    basisMode,
+    rekonsiliasi,
     pembayaranZakat,
     pemasukanUang,
     pemasukanBeras,
@@ -692,7 +733,7 @@ async function fetchOnlineHakAmilSummary(
  * Compute HakAmilSummary from offline pemasukan data + config percentages.
  */
 function computeOfflineHakAmilSummary(
-  tahunZakatId: string,
+  _tahunZakatId: string,
   cfg: { zakat_fitrah_pct: number; zakat_maal_pct: number; infak_pct: number; fidyah_pct: number; beras_pct: number; basis_mode: string } | null,
   pemasukanUang: Array<{ kategori: string; jumlah_uang_rp: number }>,
   pemasukanBeras: Array<{ kategori: string; jumlah_beras_kg: number }>,
@@ -707,19 +748,6 @@ function computeOfflineHakAmilSummary(
     infak_sedekah_uang: 'infak',
   };
 
-  const berasMapping: Record<string, HakAmilKategori> = {
-    zakat_fitrah_beras: 'zakat_fitrah',
-    maal_beras: 'zakat_maal',
-    fidyah_beras: 'fidyah',
-    infak_sedekah_beras: 'infak',
-  };
-
-  // Convert beras to RP using active tahun rate
-  const tahun = offlineStore.tahunZakat.find((t) => t.id === tahunZakatId);
-  const berasToRp = tahun && tahun.nilai_beras_kg > 0
-    ? tahun.nilai_uang_rp / tahun.nilai_beras_kg
-    : 0;
-
   const brutoMap: Record<string, number> = {};
   let berasBrutoKg = 0;
 
@@ -729,8 +757,6 @@ function computeOfflineHakAmilSummary(
   });
 
   pemasukanBeras.forEach((p) => {
-    const cat = berasMapping[p.kategori];
-    if (cat) brutoMap[cat] = (brutoMap[cat] ?? 0) + p.jumlah_beras_kg * berasToRp;
     berasBrutoKg += Number(p.jumlah_beras_kg || 0);
   });
 
@@ -740,12 +766,10 @@ function computeOfflineHakAmilSummary(
       brutoMap['zakat_fitrah'] = (brutoMap['zakat_fitrah'] ?? 0) + p.jumlah_uang_rp;
     }
     if (p.jenis_zakat === 'beras' && p.jumlah_beras_kg) {
-      brutoMap['zakat_fitrah'] = (brutoMap['zakat_fitrah'] ?? 0) + p.jumlah_beras_kg * berasToRp;
       berasBrutoKg += Number(p.jumlah_beras_kg || 0);
     }
   });
 
-  brutoMap.beras = berasBrutoKg * berasToRp;
 
   const persenMap: Record<string, number> = {
     zakat_fitrah: cfg?.zakat_fitrah_pct ?? 12.5,

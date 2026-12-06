@@ -11,12 +11,18 @@ export function cliRun(args) {
   return execFileSync(process.execPath, [cli, ...args], {
     cwd: appRoot,
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
 
 export function localStatus() {
-  const status = JSON.parse(cliRun(['status', '-o', 'json']));
+  let output;
+  try { output = cliRun(['status', '-o', 'json']); }
+  catch (error) {
+    const detail = String(error.stderr || '').replace(/\x1b\[[0-9;]*m/g, '').trim();
+    throw new Error(`Tidak dapat memeriksa Supabase lokal. Pastikan Docker berjalan dan jalankan npx supabase status dari direktori aplikasi.${detail ? `\nDetail: ${detail.slice(-2000)}` : ''}`);
+  }
+  const status = JSON.parse(output);
   if (new URL(status.API_URL).hostname !== '127.0.0.1') throw new Error('Pengujian hanya boleh menggunakan Supabase lokal');
   return status;
 }

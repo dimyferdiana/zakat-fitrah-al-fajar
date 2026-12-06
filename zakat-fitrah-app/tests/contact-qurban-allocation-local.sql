@@ -1,0 +1,31 @@
+BEGIN;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000201',true);
+SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000201","session_id":"00000000-0000-4000-8000-000000000201"}',true);
+DO $$
+DECLARE e uuid:=gen_random_uuid(); e2 uuid:=gen_random_uuid(); cow uuid:=gen_random_uuid(); goat uuid:=gen_random_uuid(); p uuid:=gen_random_uuid(); r uuid:=gen_random_uuid(); viewer uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); first_share jsonb; retry_share jsonb; other_share jsonb;
+BEGIN
+ INSERT INTO public.contacts(id,full_name) VALUES(p,'Peserta Qurban Uji'),(r,'Pendaftar Qurban Uji');
+ INSERT INTO public.qurban_events(id,nama,tanggal) VALUES(e,'Event Qurban Uji','2026-06-01'),(e2,'Event Qurban Kedua','2027-06-01');
+ INSERT INTO public.qurban_animals(id,event_id,jenis,nomor,harga) VALUES(cow,e,'sapi','Q-COW',7000000),(goat,e2,'kambing','Q-GOAT',2000000);
+ first_share:=public.qurban_assign_contact_share_v1(req,e,cow,p,1,1000000,r,r,'Uji');
+ retry_share:=public.qurban_assign_contact_share_v1(req,e,cow,p,1,1000000,r,r,'Uji');
+ IF first_share IS DISTINCT FROM retry_share OR first_share->>'contact_id'<>p::text OR first_share->>'registrant_contact_id'<>r::text OR first_share->>'payer_contact_id'<>r::text OR first_share->>'event_id'<>e::text THEN RAISE EXCEPTION 'retry atau konteks salah'; END IF;
+ other_share:=public.qurban_assign_contact_share_v1(gen_random_uuid(),e,cow,p,2,1000000);
+ IF first_share->>'id'=other_share->>'id' THEN RAISE EXCEPTION 'beberapa share tidak tersimpan'; END IF;
+ PERFORM public.qurban_assign_contact_share_v1(gen_random_uuid(),e2,goat,p,1,2000000);
+ BEGIN PERFORM public.qurban_assign_contact_share_v1(req,e,cow,p,3,1000000,r,r,'Uji'); RAISE EXCEPTION 'request mismatch tidak ditolak'; EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE '%REQUEST_MISMATCH%' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.qurban_assign_contact_share_v1(gen_random_uuid(),e,cow,p,1,1000000); RAISE EXCEPTION 'slot terisi tidak ditolak'; EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE '%QURBAN_SLOT_CONFLICT%' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.qurban_assign_contact_share_v1(gen_random_uuid(),e,cow,p,8,1000000); RAISE EXCEPTION 'slot melebihi kapasitas tidak ditolak'; EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE '%QURBAN_INVALID_SLOT%' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.qurban_assign_contact_share_v1(gen_random_uuid(),e,goat,p,1,1000000); RAISE EXCEPTION 'event salah tidak ditolak'; EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE '%QURBAN_EVENT_MISMATCH%' THEN RAISE; END IF; END;
+ BEGIN UPDATE public.qurban_shares SET contact_id=r WHERE id=(first_share->>'id')::uuid; RAISE EXCEPTION 'penggantian pemilik tidak ditolak'; EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE '%QURBAN_SHARE_OWNER_IMMUTABLE%' THEN RAISE; END IF; END;
+ BEGIN UPDATE public.qurban_animals SET event_id=e2 WHERE id=cow; RAISE EXCEPTION 'penggantian event hewan tidak ditolak'; EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE '%QURBAN_ANIMAL_HAS_SHARES%' THEN RAISE; END IF; END;
+ UPDATE public.contacts SET active=false WHERE id=r;
+ BEGIN PERFORM public.qurban_assign_contact_share_v1(gen_random_uuid(),e,cow,p,3,1000000,r); RAISE EXCEPTION 'kontak tidak aktif tidak ditolak'; EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE '%QURBAN_INACTIVE_CONTEXT_CONTACT%' THEN RAISE; END IF; END;
+ INSERT INTO auth.users(id,email) VALUES(viewer,viewer::text||'@example.test');
+ INSERT INTO auth.sessions(id,user_id) VALUES(viewer,viewer);
+ INSERT INTO public.users(id,email,nama_lengkap,role,is_active) VALUES(viewer,viewer::text||'@example.test','Viewer Qurban','viewer',true);
+ PERFORM set_config('request.jwt.claim.sub',viewer::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',viewer::text,'session_id',viewer::text)::text,true);
+ BEGIN PERFORM public.qurban_assign_contact_share_v1(gen_random_uuid(),e,cow,p,3,1000000); RAISE EXCEPTION 'viewer dapat alokasi'; EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE '%FORBIDDEN%' THEN RAISE; END IF; END;
+END $$;
+ROLLBACK;

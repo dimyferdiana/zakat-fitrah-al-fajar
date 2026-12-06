@@ -54,6 +54,7 @@ export function MustahikCouponPicker({
 }: MustahikCouponPickerProps) {
   const [search, setSearch] = useState('')
   const [kategoriFilter, setKategoriFilter] = useState<string>('all')
+  const [page, setPage] = useState(1)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [expiryDate, setExpiryDate] = useState<Date | undefined>(() => {
     if (eventTanggal) return addDays(new Date(eventTanggal), 1)
@@ -64,10 +65,11 @@ export function MustahikCouponPicker({
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false)
 
   const { data: kategoriData } = useKategoriMustahik()
-  // Show all active warga (mustahik table covers all warga recipients)
-  const { data: mustahikData, isLoading } = useMustahikList({
+  // Mustahik are candidates; inclusion here does not by itself establish a Qurban entitlement.
+  const { data: mustahikData, isLoading, isError } = useMustahikList({
     status: 'aktif',
-    limit: 200,
+    page,
+    limit: 50,
     search: search || undefined,
     kategori_id: kategoriFilter !== 'all' ? kategoriFilter : undefined,
   })
@@ -82,11 +84,14 @@ export function MustahikCouponPicker({
   const someSelected = activeMustahik.some((m) => selectedIds.has(m.id))
 
   const handleSelectAll = (checked: boolean) => {
-    if (checked) {
-      setSelectedIds(new Set(activeMustahik.map((m) => m.id)))
-    } else {
-      setSelectedIds(new Set())
-    }
+    setSelectedIds((previous) => {
+      const next = new Set(previous)
+      for (const person of activeMustahik) {
+        if (checked) next.add(person.id)
+        else next.delete(person.id)
+      }
+      return next
+    })
   }
 
   const handleToggle = (id: string, checked: boolean) => {
@@ -125,20 +130,21 @@ export function MustahikCouponPicker({
 
     // Check how many existing active/redeemed coupons the selected people already have
     const ids = Array.from(selectedIds)
-    const { count } = await supabase
+    const { count, error } = await supabase
       .from('qurban_coupons')
       .select('id', { count: 'exact', head: true })
       .eq('event_id', eventId)
+      .eq('recipient_type', 'mustahik')
       .in('recipient_id', ids)
       .in('status', ['active', 'redeemed'])
 
-    if ((count ?? 0) > 0) {
-      setDuplicateCount(count ?? 0)
-      setDuplicateDialogOpen(true)
+    if (error) {
+      toast.error('Gagal memeriksa kupon yang sudah ada. Silakan coba lagi.')
       return
     }
 
-    await doGenerate()
+    setDuplicateCount(count ?? 0)
+    setDuplicateDialogOpen(true)
   }
 
   const handleClose = () => {
@@ -146,6 +152,7 @@ export function MustahikCouponPicker({
     setSelectedIds(new Set())
     setSearch('')
     setKategoriFilter('all')
+    setPage(1)
   }
 
   return (
@@ -159,7 +166,7 @@ export function MustahikCouponPicker({
           <div className="flex flex-col gap-4 flex-1 overflow-hidden">
             {/* Filter row */}
             <div className="flex gap-3">
-              <Select value={kategoriFilter} onValueChange={setKategoriFilter}>
+              <Select value={kategoriFilter} onValueChange={(value) => { setKategoriFilter(value); setPage(1) }}>
                 <SelectTrigger className="w-[200px]">
                   <SelectValue placeholder="Semua Kategori" />
                 </SelectTrigger>
@@ -178,7 +185,7 @@ export function MustahikCouponPicker({
                 <Input
                   placeholder="Cari nama..."
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => { setSearch(e.target.value); setPage(1) }}
                   className="pl-9"
                 />
               </div>
@@ -192,17 +199,28 @@ export function MustahikCouponPicker({
                 id="select-all"
               />
               <label htmlFor="select-all" className="text-sm cursor-pointer select-none">
-                Pilih Semua
+                Pilih semua pada halaman ini
               </label>
               <span className="text-sm text-muted-foreground ml-auto">
-                {selectedIds.size} dipilih dari {activeMustahik.length}
+                {selectedIds.size} dipilih · {mustahikData?.totalCount ?? 0} hasil
               </span>
             </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <Button type="button" variant="outline" size="sm" disabled={page === 1 || isLoading} onClick={() => setPage((current) => current - 1)}>Sebelumnya</Button>
+              <span className="text-sm">Halaman {page} dari {Math.max(1, Math.ceil((mustahikData?.totalCount ?? 0) / 50))}</span>
+              <Button type="button" variant="outline" size="sm" disabled={isLoading || page * 50 >= (mustahikData?.totalCount ?? 0)} onClick={() => setPage((current) => current + 1)}>Berikutnya</Button>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Kegiatan: {eventName} · Kategori hak: mustahik · {selectedIds.size} orang, {selectedIds.size} kupon
+            </p>
 
             {/* Recipient list */}
             <div className="overflow-y-auto border rounded-md" style={{ maxHeight: '40vh' }}>
               {isLoading ? (
                 <div className="p-4 text-sm text-muted-foreground text-center">Memuat data...</div>
+              ) : isError ? (
+                <div role="alert" className="p-4 text-sm text-destructive text-center">Gagal memuat penerima. Periksa koneksi dan coba lagi.</div>
               ) : activeMustahik.length === 0 ? (
                 <div className="p-4 text-sm text-muted-foreground text-center">Tidak ada data</div>
               ) : (
@@ -220,6 +238,7 @@ export function MustahikCouponPicker({
                       <tr key={m.id} className="border-t hover:bg-muted/30">
                         <td className="p-3">
                           <Checkbox
+                            aria-label={`Pilih ${m.nama}`}
                             checked={selectedIds.has(m.id)}
                             onCheckedChange={(checked) => handleToggle(m.id, checked === true)}
                           />
@@ -287,9 +306,10 @@ export function MustahikCouponPicker({
       <AlertDialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Peringatan</AlertDialogTitle>
+            <AlertDialogTitle>Tinjau penerbitan — {eventName}</AlertDialogTitle>
             <AlertDialogDescription>
-              Orang ini sudah memiliki {duplicateCount} kupon. Lanjutkan?
+              Kategori: mustahik. {selectedIds.size} individu dipilih dan {selectedIds.size} kupon akan dibuat.
+              {duplicateCount > 0 && ` Penerima terpilih sudah memiliki ${duplicateCount} kupon aktif atau ditebus.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

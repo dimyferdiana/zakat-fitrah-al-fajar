@@ -1,13 +1,15 @@
-import { useState } from 'react';
-import { SedekahReceiptForm } from '@/components/sedekah/SedekahReceiptForm';
+import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Filter, X } from 'lucide-react';
+import { ColumnPicker, useTableColumns } from '@/components/common/TableColumnPicker';
+import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
+import type { SedekahSortColumn } from '@/hooks/useSedekahReceipts';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -22,26 +24,46 @@ import { formatRupiah } from '@/lib/terbilang';
 import { downloadSedekahReceipt } from '@/utils/sedekahReceipt';
 import {
   useSedekahReceiptsList,
+  useSedekahCategories,
   useDeleteSedekahReceipt,
   type SedekahReceiptRow,
 } from '@/hooks/useSedekahReceipts';
 import { toast } from 'sonner';
-import { Pencil, Trash2, Download } from 'lucide-react';
+import { Trash2, Download } from 'lucide-react';
+
+const columnOptions: { key: SedekahSortColumn; label: string }[] = [{ key: 'receipt_number', label: 'No. Bukti' }, { key: 'tanggal', label: 'Tanggal' }, { key: 'category', label: 'Kategori' }, { key: 'donor_name', label: 'Donor' }, { key: 'amount', label: 'Jumlah' }];
+const defaultColumns = columnOptions.map(item => item.key);
 
 export function SedekahReceiptPage() {
-  const [activeTab, setActiveTab] = useState<'daftar' | 'buat'>('daftar');
-  const [editTarget, setEditTarget] = useState<SedekahReceiptRow | null>(null);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const saved = location.state?.sedekahContext as { page: number; search: string; categories: string[]; dateFrom: string; dateTo: string; sort: { key: SedekahSortColumn; order: 'asc' | 'desc' } | null } | undefined;
+  const [toolbar, setToolbar] = useState<HTMLElement | null>(null);
+  const [searchTarget, setSearchTarget] = useState<HTMLElement | null>(null);
+  const [filterTarget, setFilterTarget] = useState<HTMLElement | null>(null);
+  const [searchInput, setSearchInput] = useState(saved?.search ?? '');
+  const [search, setSearch] = useState(saved?.search ?? '');
+  const [categories, setCategories] = useState<string[]>(saved?.categories ?? []);
+  const [dateFrom, setDateFrom] = useState(saved?.dateFrom ?? '');
+  const [dateTo, setDateTo] = useState(saved?.dateTo ?? '');
+  const [draft, setDraft] = useState<{ categories: string[]; dateFrom: string; dateTo: string }>({ categories: [], dateFrom: '', dateTo: '' });
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [page, setPage] = useState(saved?.page ?? 1);
+  const [sort, setSort] = useState<{ key: SedekahSortColumn; order: 'asc' | 'desc' } | null>(saved?.sort ?? null);
+  const { columns, toggle } = useTableColumns('sedekah-receipt', defaultColumns);
+  useEffect(() => { setToolbar(document.getElementById('muzakki-toolbar-action')); setSearchTarget(document.getElementById('muzakki-toolbar-search')); setFilterTarget(document.getElementById('muzakki-toolbar-filter')); }, []);
+  useEffect(() => { const timer = window.setTimeout(() => setSearch(searchInput), 300); return () => window.clearTimeout(timer); }, [searchInput]);
   const [deleteTarget, setDeleteTarget] = useState<SedekahReceiptRow | null>(null);
 
-  const { data: receipts = [], isLoading, refetch } = useSedekahReceiptsList();
+  const { data: result, isLoading, isError, refetch } = useSedekahReceiptsList(page, sort, { search, categories, dateFrom, dateTo });
+  const categoryQuery = useSedekahCategories();
+  const receipts = result?.data ?? [];
+  const totalCount = result?.count ?? 0;
   const deleteReceipt = useDeleteSedekahReceipt();
-
-  const handleEditClose = () => setEditTarget(null);
-
-  const handleEditSuccess = () => {
-    setEditTarget(null);
-    refetch();
-  };
+  const totalPages = Math.max(1, Math.ceil(totalCount / 20));
+  const currentPage = Math.min(page, totalPages);
+  const visible = receipts;
+  useEffect(() => { if (page > totalPages && result) setPage(totalPages); }, [page, totalPages, result]);
 
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
@@ -75,133 +97,12 @@ export function SedekahReceiptPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold">Bukti Sedekah</h1>
-        <p className="text-slate-600 mt-2">
-          Kelola dan buat dokumen bukti pembayaran sedekah/infak.
-        </p>
-      </div>
+      {toolbar && createPortal(<Button onClick={() => navigate('/sedekah-receipt/baru', { state: { sedekahContext: { page: currentPage, search: searchInput, categories, dateFrom, dateTo, sort } } })}>Baru</Button>, toolbar)}
+      {searchTarget && createPortal(<div className="flex min-h-9 min-w-0 items-center gap-1 overflow-x-auto rounded-md border border-input bg-background pl-9 pr-10">{categories.map(category => <span key={category} className="flex shrink-0 items-center gap-1 rounded bg-secondary px-2 py-1 text-xs font-medium">{category}<button type="button" aria-label={`Hapus filter ${category}`} onClick={() => { setCategories(items => items.filter(item => item !== category)); setPage(1); }}><X className="h-3 w-3" /></button></span>)}{(dateFrom || dateTo) && <span className="flex shrink-0 items-center gap-1 rounded bg-secondary px-2 py-1 text-xs font-medium">{dateFrom || 'Awal'} ? {dateTo || 'Akhir'}<button type="button" aria-label="Hapus filter tanggal" onClick={() => { setDateFrom(''); setDateTo(''); setPage(1); }}><X className="h-3 w-3" /></button></span>}<Input aria-label="Cari bukti sedekah" placeholder="Cari nomor bukti atau donor..." value={searchInput} onChange={event => { setSearchInput(event.target.value); setPage(1); }} className="h-9 min-w-[130px] flex-1 border-0 bg-transparent px-1 shadow-none focus-visible:ring-0" /></div>, searchTarget)}
+      {filterTarget && createPortal(<Popover open={filterOpen} onOpenChange={open => { if (open) setDraft({ categories: [...categories], dateFrom, dateTo }); setFilterOpen(open); }}><PopoverTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9" aria-label="Filter bukti sedekah"><Filter className="h-4 w-4" /></Button></PopoverTrigger><PopoverContent align="end" className="w-[560px] max-w-[calc(100vw-2rem)] space-y-4"><p className="font-semibold">Filter bukti sedekah</p><div className="grid gap-5 sm:grid-cols-2"><fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">Kategori</legend>{categoryQuery.isLoading ? <p className="text-sm text-muted-foreground">Memuat kategori...</p> : categoryQuery.isError ? <p role="alert" className="text-sm text-destructive">Kategori belum dapat dimuat. <Button variant="link" onClick={() => void categoryQuery.refetch()}>Coba lagi</Button></p> : categoryQuery.data?.length ? categoryQuery.data.map(category => <label key={category} className="flex items-center gap-2 text-sm"><Checkbox checked={draft.categories.includes(category)} onCheckedChange={checked => setDraft(current => ({ ...current, categories: checked === true ? [...current.categories, category] : current.categories.filter(item => item !== category) }))} />{category}</label>) : <p className="text-sm text-muted-foreground">Belum ada kategori.</p>}</fieldset><fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">Tanggal</legend><label className="block text-sm">Dari<Input type="date" value={draft.dateFrom} onChange={event => setDraft(current => ({ ...current, dateFrom: event.target.value }))} /></label><label className="block text-sm">Sampai<Input type="date" value={draft.dateTo} onChange={event => setDraft(current => ({ ...current, dateTo: event.target.value }))} /></label></fieldset></div>{draft.dateFrom && draft.dateTo && draft.dateFrom > draft.dateTo && <p role="alert" className="text-sm text-destructive">Tanggal awal harus sebelum atau sama dengan tanggal akhir.</p>}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setFilterOpen(false)}>Batal</Button><Button disabled={!!draft.dateFrom && !!draft.dateTo && draft.dateFrom > draft.dateTo} onClick={() => { setCategories(draft.categories); setDateFrom(draft.dateFrom); setDateTo(draft.dateTo); setPage(1); setFilterOpen(false); }}>Terapkan</Button></div></PopoverContent></Popover>, filterTarget)}
+      <div className="-mx-4 border-b lg:-mx-6"><Table className="[&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4 sm:[&_tr>*:first-child]:pl-6 sm:[&_tr>*:last-child]:pr-6"><TableHeader><TableRow>{columnOptions.filter(option => columns.includes(option.key)).map(option => <TableHead key={option.key} aria-sort={sort?.key === option.key ? (sort.order === 'asc' ? 'ascending' : 'descending') : 'none'} className={`group cursor-pointer hover:bg-muted ${option.key === 'amount' ? 'text-right' : ''}`} onClick={() => { setSort(current => current?.key !== option.key ? { key: option.key, order: 'asc' } : current.order === 'asc' ? { key: option.key, order: 'desc' } : null); setPage(1) }}><span className="inline-flex items-center gap-1">{option.label}{sort?.key === option.key ? (sort.order === 'asc' ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />) : <ChevronsUpDown className="h-4 w-4 opacity-0 group-hover:opacity-100" />}</span></TableHead>)}<TableHead className="text-center">Aksi</TableHead><TableHead className="w-10"><ColumnPicker options={columnOptions} columns={columns} toggle={toggle} /></TableHead></TableRow></TableHeader><TableBody>{isLoading ? <TableRow><TableCell colSpan={columns.length + 2} className="h-24 text-center">Memuat data bukti sedekah...</TableCell></TableRow> : isError ? <TableRow><TableCell colSpan={columns.length + 2} className="h-24 text-center" role="alert">Gagal memuat bukti sedekah. <Button variant="link" onClick={() => void refetch()}>Coba lagi</Button></TableCell></TableRow> : visible.length === 0 ? <TableRow><TableCell colSpan={columns.length + 2} className="h-24 text-center text-muted-foreground">{search || categories.length || dateFrom || dateTo ? 'Tidak ada bukti sedekah yang sesuai dengan pencarian atau filter.' : 'Belum ada bukti sedekah yang dibuat.'}</TableCell></TableRow> : visible.map(receipt => <TableRow key={receipt.id} className="cursor-pointer" tabIndex={0} aria-label={`Buka detail bukti ${receipt.receipt_number}`} onClick={() => navigate(`/sedekah-receipt/${receipt.id}`, { state: { sedekahContext: { page: currentPage, search: searchInput, categories, dateFrom, dateTo, sort } } })} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); event.currentTarget.click(); } }}>{columns.includes('receipt_number') && <TableCell className="font-medium">{receipt.receipt_number}</TableCell>}{columns.includes('tanggal') && <TableCell>{receipt.tanggal}</TableCell>}{columns.includes('category') && <TableCell>{receipt.category}</TableCell>}{columns.includes('donor_name') && <TableCell>{receipt.donor_name}</TableCell>}{columns.includes('amount') && <TableCell className="text-right">{formatRupiah(receipt.amount)}</TableCell>}<TableCell onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}><div className="flex items-center justify-center gap-1"><Button size="icon" variant="ghost" aria-label={`Unduh bukti ${receipt.receipt_number}`} title="Unduh ulang PDF" onClick={() => void handleRedownload(receipt)}><Download className="h-4 w-4" /></Button><Button size="icon" variant="ghost" aria-label={`Hapus bukti ${receipt.receipt_number}`} title="Hapus bukti" className="text-destructive hover:text-destructive" onClick={() => setDeleteTarget(receipt)}><Trash2 className="h-4 w-4" /></Button></div></TableCell><TableCell /></TableRow>)}</TableBody></Table></div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="text-muted-foreground">Menampilkan {visible.length} dari {totalCount} data</span><div className="flex flex-wrap items-center gap-2"><Button variant="outline" size="sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Sebelumnya</Button><span>Halaman {currentPage} dari {totalPages}</span><Button variant="outline" size="sm" disabled={currentPage >= totalPages} onClick={() => setPage(currentPage + 1)}>Berikutnya</Button></div></div>
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'daftar' | 'buat')}>
-        <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="daftar">Daftar Bukti Sedekah</TabsTrigger>
-          <TabsTrigger value="buat">Buat Bukti Baru</TabsTrigger>
-        </TabsList>
-
-        {/* ── Tab 1: Daftar ─────────────────────────────────────── */}
-        <TabsContent value="daftar">
-          <div className="bg-white rounded-lg shadow p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-semibold">Daftar Bukti Sedekah</h2>
-              <Button onClick={() => setActiveTab('buat')}>+ Tambah Baru</Button>
-            </div>
-
-            {isLoading ? (
-              <p className="text-sm text-slate-600">Memuat data bukti sedekah...</p>
-            ) : receipts.length === 0 ? (
-              <p className="text-sm text-slate-600">Belum ada bukti sedekah yang dibuat.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-left text-slate-600 border-b">
-                      <th className="py-2 pr-4">No Bukti</th>
-                      <th className="py-2 pr-4">Tanggal</th>
-                      <th className="py-2 pr-4">Kategori</th>
-                      <th className="py-2 pr-4">Donor</th>
-                      <th className="py-2 pr-4 text-right">Jumlah</th>
-                      <th className="py-2 text-center">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {receipts.map((receipt) => (
-                      <tr key={receipt.id} className="border-b last:border-b-0 hover:bg-slate-50">
-                        <td className="py-2 pr-4 font-medium">{receipt.receipt_number}</td>
-                        <td className="py-2 pr-4">{receipt.tanggal}</td>
-                        <td className="py-2 pr-4">{receipt.category}</td>
-                        <td className="py-2 pr-4">{receipt.donor_name}</td>
-                        <td className="py-2 pr-4 text-right">{formatRupiah(receipt.amount)}</td>
-                        <td className="py-2 text-center">
-                          <div className="flex items-center justify-center gap-1">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              title="Unduh ulang PDF"
-                              onClick={() => handleRedownload(receipt)}
-                            >
-                              <Download className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              title="Edit bukti"
-                              onClick={() => setEditTarget(receipt)}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              title="Hapus bukti"
-                              className="text-red-500 hover:text-red-700 hover:bg-red-50"
-                              onClick={() => setDeleteTarget(receipt)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </TabsContent>
-
-        {/* ── Tab 2: Buat Baru ───────────────────────────────────── */}
-        <TabsContent value="buat">
-          <div className="bg-white rounded-lg shadow p-6">
-            <h2 className="text-xl font-semibold mb-6">Buat Bukti Sedekah Baru</h2>
-            <SedekahReceiptForm
-              onSuccess={() => {
-                refetch();
-                setActiveTab('daftar');
-              }}
-            />
-          </div>
-
-          <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mt-4">
-            <h3 className="font-semibold text-blue-900 mb-2">Informasi</h3>
-            <ul className="text-sm text-blue-800 space-y-1">
-              <li>• Data donor akan disimpan untuk memudahkan pencarian di masa depan</li>
-              <li>• Bukti sedekah yang dibuat akan tersimpan di database untuk riwayat</li>
-              <li>• Untuk setiap pembuatan bukti, sistem akan otomatis mencari atau membuat profil donor</li>
-              <li>• Pastikan data donor (nama, alamat) akurat sebelum membuat bukti</li>
-            </ul>
-          </div>
-        </TabsContent>
-      </Tabs>
-
-      {/* ── Edit Dialog ─────────────────────────────────────────── */}
-      <Dialog open={Boolean(editTarget)} onOpenChange={(open) => !open && handleEditClose()}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>
-              Edit Bukti Sedekah – {editTarget?.receipt_number}
-            </DialogTitle>
-          </DialogHeader>
-          {editTarget && (
-            <SedekahReceiptForm
-              editData={editTarget}
-              onSuccess={handleEditSuccess}
-              onCancel={handleEditClose}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Delete Confirmation ──────────────────────────────────── */}
       <AlertDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}

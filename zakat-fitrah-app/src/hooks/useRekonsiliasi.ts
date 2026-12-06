@@ -3,9 +3,11 @@ import { supabase } from '@/lib/supabase';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const reconciliationClient = supabase as unknown as SupabaseClient;
+const OFFLINE_MODE = import.meta.env.VITE_OFFLINE_MODE === 'true';
 import { toast } from 'sonner';
 
 export interface Rekonsiliasi {
+  kategori: RekonsiliasiKategori | null;
   id: string;
   tahun_zakat_id: string;
   jenis: 'uang' | 'beras';
@@ -24,8 +26,11 @@ export interface Rekonsiliasi {
     nama_lengkap: string;
   };
 }
+export type RekonsiliasiKategori = 'zakat_fitrah' | 'zakat_maal' | 'infak' | 'fidyah';
+export const rekonsiliasiKategoriLabels: Record<RekonsiliasiKategori, string> = { zakat_fitrah: 'Zakat Fitrah', zakat_maal: 'Zakat Maal', infak: 'Infak/Sedekah', fidyah: 'Fidyah' };
 
 export interface CreateRekonsiliasiInput {
+  kategori: RekonsiliasiKategori;
   tahun_zakat_id: string;
   jenis: 'uang' | 'beras';
   akun?: 'kas' | 'bank';
@@ -56,25 +61,6 @@ async function resolveRekonsiliasiAccountId(jenis: 'uang' | 'beras', akun?: 'kas
   }
 
   return matched.id as string;
-}
-
-async function resolveRekonsiliasiAmountRp(input: CreateRekonsiliasiInput): Promise<number> {
-  if (input.jenis === 'uang') {
-    return input.jumlah;
-  }
-
-  const { data: tahunZakat, error } = await reconciliationClient.from('tahun_zakat').select('nilai_beras_kg')
-    .eq('id', input.tahun_zakat_id)
-    .single();
-
-  if (error) throw error;
-
-  const nilaiBerasPerKg = Number(tahunZakat?.nilai_beras_kg || 0);
-  if (!nilaiBerasPerKg || Number.isNaN(nilaiBerasPerKg)) {
-    throw new Error('Nilai beras per kg pada tahun zakat tidak valid');
-  }
-
-  return input.jumlah * nilaiBerasPerKg;
 }
 
 export async function createRekonsiliasiLedgerEntry(input: {
@@ -125,6 +111,7 @@ export function useRekonsiliasiList(tahunZakatId?: string) {
   return useQuery({
     queryKey: ['rekonsiliasi-list', tahunZakatId],
     queryFn: async () => {
+      if (OFFLINE_MODE) return [];
       let query = supabase
         .from('rekonsiliasi')
         .select(`
@@ -142,7 +129,7 @@ export function useRekonsiliasiList(tahunZakatId?: string) {
       const { data, error } = await query;
 
       if (error) throw error;
-      return data as Rekonsiliasi[];
+      return data as unknown as Rekonsiliasi[];
     },
   });
 }
@@ -152,6 +139,7 @@ export function useRekonsiliasiSummary(tahunZakatId: string) {
   return useQuery({
     queryKey: ['rekonsiliasi-summary', tahunZakatId],
     queryFn: async () => {
+      if (OFFLINE_MODE) return { total_uang: 0, total_beras: 0 };
       const { data, error } = await supabase
         .from('rekonsiliasi')
         .select('jenis, jumlah_uang_rp, jumlah_beras_kg')
@@ -185,6 +173,7 @@ export function useCreateRekonsiliasi() {
 
   return useMutation({
     mutationFn: async (input: CreateRekonsiliasiInput) => {
+      if (OFFLINE_MODE) throw new Error('Rekonsiliasi belum tersedia dalam mode demo.');
       // Get current user
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('User not authenticated');
@@ -200,11 +189,12 @@ export function useCreateRekonsiliasi() {
         throw new Error('Only admin can create rekonsiliasi');
       }
 
-      const accountId = await resolveRekonsiliasiAccountId(input.jenis, input.akun);
+      const accountId = input.jenis === 'uang' ? await resolveRekonsiliasiAccountId(input.jenis, input.akun) : null;
 
       const { data, error } = await reconciliationClient.from('rekonsiliasi').insert({
           tahun_zakat_id: input.tahun_zakat_id,
           jenis: input.jenis,
+          kategori: input.kategori,
           akun: input.jenis === 'uang' ? input.akun : null,
           account_id: accountId,
           jumlah_uang_rp: input.jenis === 'uang' ? input.jumlah : null,
@@ -219,11 +209,10 @@ export function useCreateRekonsiliasi() {
       if (error) throw error;
 
       try {
-        const amountRp = await resolveRekonsiliasiAmountRp(input);
-        await createRekonsiliasiLedgerEntry({
+        if (input.jenis === 'uang' && accountId) await createRekonsiliasiLedgerEntry({
           rekonsiliasiId: (data as { id: string }).id,
           accountId,
-          amountRp,
+          amountRp: input.jumlah,
           tanggal: input.tanggal,
           catatan: input.catatan,
           createdBy: user.id,
@@ -246,6 +235,10 @@ export function useCreateRekonsiliasi() {
       queryClient.invalidateQueries({ queryKey: ['rekonsiliasi-list'] });
       queryClient.invalidateQueries({ queryKey: ['rekonsiliasi-summary'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
+      queryClient.invalidateQueries({ queryKey: ['stok-check'] });
+      queryClient.invalidateQueries({ queryKey: ['hak-amil-monthly-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['hak-amil-yearly-summary'] });
+      queryClient.invalidateQueries({ predicate: query => String(query.queryKey[0]).startsWith('hak-amil-') });
       toast.success('Rekonsiliasi berhasil ditambahkan');
     },
     onError: (error: Error) => {
@@ -254,12 +247,23 @@ export function useCreateRekonsiliasi() {
   });
 }
 
+export function useSetRekonsiliasiKategori() {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn: async ({ id, expected, kategori }: { id: string; expected: RekonsiliasiKategori | null; kategori: RekonsiliasiKategori }) => {
+    if (OFFLINE_MODE) throw new Error('Peninjauan rekonsiliasi belum tersedia dalam mode demo.');
+    const { data, error } = await reconciliationClient.rpc('rekonsiliasi_set_category_v1', { p_id: id, p_expected: expected, p_category: kategori });
+    if (error) throw error;
+    return data;
+  }, onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['rekonsiliasi-list'] }); void queryClient.invalidateQueries({ queryKey: ['stok-check'] }); void queryClient.invalidateQueries({ queryKey: ['hak-amil'] }); void queryClient.invalidateQueries({ predicate: query => String(query.queryKey[0]).startsWith('hak-amil-') }); toast.success('Kategori rekonsiliasi tersimpan'); }, onError: (error: Error) => toast.error(`Kategori belum tersimpan: ${error.message}`) });
+}
+
 // Mutation: Delete rekonsiliasi (admin only)
 export function useDeleteRekonsiliasi() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (id: string) => {
+      if (OFFLINE_MODE) throw new Error('Rekonsiliasi belum tersedia dalam mode demo.');
       // Check user is admin
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('User not authenticated');
@@ -287,6 +291,8 @@ export function useDeleteRekonsiliasi() {
       queryClient.invalidateQueries({ queryKey: ['rekonsiliasi-list'] });
       queryClient.invalidateQueries({ queryKey: ['rekonsiliasi-summary'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
+      queryClient.invalidateQueries({ queryKey: ['stok-check'] });
+      queryClient.invalidateQueries({ predicate: query => String(query.queryKey[0]).startsWith('hak-amil-') });
       toast.success('Rekonsiliasi berhasil dihapus');
     },
     onError: (error: Error) => {

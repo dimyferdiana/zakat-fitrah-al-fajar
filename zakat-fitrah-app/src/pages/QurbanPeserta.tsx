@@ -1,8 +1,7 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Users, MoreVertical, FileText, Trash2, CreditCard, Ticket, Plus } from 'lucide-react'
 import { toast } from 'sonner'
-import { addDays } from 'date-fns'
 
 import { PageHeader } from '@/components/common/PageHeader'
 import { LoadingSpinner } from '@/components/common/LoadingSpinner'
@@ -47,10 +46,11 @@ import {
 import { useAuth } from '@/lib/auth'
 import { supabase } from '@/lib/supabase'
 import { useQurbanEventList } from '@/hooks/useQurbanEvents'
-import { useQurbanShareListFlat, useUpdateSharePayment, useRemoveQurbanShare } from '@/hooks/useQurbanShares'
-import { useGenerateMuzakkiCoupon } from '@/hooks/useQurbanCoupons'
+import { useQurbanShareListFlat, useRemoveQurbanShare } from '@/hooks/useQurbanShares'
 import { downloadQurbanShareReceipt } from '@/components/qurban/qurbanReceipt'
 import { AddPesertaDialog } from '@/components/qurban/AddPesertaDialog'
+import { QurbanPaymentDialog } from '@/components/qurban/QurbanPaymentDialog'
+import { QurbanLegacyReview } from '@/components/qurban/QurbanLegacyReview'
 import { PaginationBar } from '@/components/ui/pagination-bar'
 import type { QurbanShareFlat } from '@/types/qurban'
 import type { QurbanAnimal, QurbanEvent } from '@/types/qurban'
@@ -96,6 +96,9 @@ async function fetchAnimalAndEvent(animalId: string): Promise<{ animal: QurbanAn
     id: row.qurban_events.id,
     nama: row.qurban_events.nama,
     tanggal: row.qurban_events.tanggal,
+    kupon_sapi_per_bagian: row.qurban_events.kupon_sapi_per_bagian,
+    kupon_kambing: row.qurban_events.kupon_kambing,
+    kupon_mustahik: row.qurban_events.kupon_mustahik,
     catatan: row.qurban_events.catatan,
     created_by: row.qurban_events.created_by,
     created_at: row.qurban_events.created_at,
@@ -123,9 +126,9 @@ export function QurbanPeserta() {
   // Dialogs state
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [shareToDelete, setShareToDelete] = useState<QurbanShareFlat | null>(null)
-  const [paymentDialogOpen, setPaymentDialogOpen] = useState(false)
   const [shareToTogglePayment, setShareToTogglePayment] = useState<QurbanShareFlat | null>(null)
   const [showAddPeserta, setShowAddPeserta] = useState(false)
+  const [showLegacyReview, setShowLegacyReview] = useState(false)
 
   // Debounce search
   useEffect(() => {
@@ -144,26 +147,12 @@ export function QurbanPeserta() {
     pageSize,
   }
 
-  const { data: sharesResult, isLoading } = useQurbanShareListFlat(queryParams)
+  const { data: sharesResult, isLoading, isError, refetch } = useQurbanShareListFlat(queryParams)
 
-  const updatePayment = useUpdateSharePayment()
   const removeShare = useRemoveQurbanShare()
-  const generateCoupon = useGenerateMuzakkiCoupon()
 
   const shares = sharesResult?.data ?? []
   const totalCount = sharesResult?.count ?? 0
-
-  // Payment toggle
-  const handleTogglePayment = useCallback(async (share: QurbanShareFlat) => {
-    const newStatus = share.status_pembayaran === 'lunas' ? 'belum_bayar' : 'lunas'
-    await updatePayment.mutateAsync({
-      id: share.id,
-      animal_id: share.animal_id,
-      status_pembayaran: newStatus,
-    })
-    setPaymentDialogOpen(false)
-    setShareToTogglePayment(null)
-  }, [updatePayment])
 
   const handleDeleteConfirm = async () => {
     if (!shareToDelete) return
@@ -189,6 +178,11 @@ export function QurbanPeserta() {
         nominal: share.nominal,
         status_pembayaran: share.status_pembayaran,
         catatan: share.catatan,
+        payment_note: share.payment_note,
+        identitas_snapshot: share.identitas_snapshot,
+        context_snapshot: share.context_snapshot,
+        legacy_source_context: share.legacy_source_context,
+        contact_id: share.contact_id,
         created_by: null,
         created_at: share.created_at,
         updated_at: share.created_at,
@@ -200,16 +194,6 @@ export function QurbanPeserta() {
       },
     }
     downloadQurbanShareReceipt(receiptData)
-  }
-
-  const handleGenerateCoupon = async (share: QurbanShareFlat) => {
-    const expiresAt = addDays(new Date(), 30).toISOString()
-    await generateCoupon.mutateAsync({
-      shareId: share.id,
-      eventId: share.event_id,
-      muzakkiId: share.muzakki_id,
-      expiresAt,
-    })
   }
 
   const handleViewCoupon = (share: QurbanShareFlat) => {
@@ -261,12 +245,13 @@ export function QurbanPeserta() {
             </Select>
 
             <Input
-              placeholder="Cari nama muzakki..."
+              placeholder="Cari nama peserta..."
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               className="w-full md:w-[240px]"
             />
 
+            {canWrite && <Button type="button" variant="outline" onClick={() => setShowLegacyReview(true)}>Tinjau data lama</Button>}
             {canWrite && (
               <Button
                 onClick={() => setShowAddPeserta(true)}
@@ -279,8 +264,9 @@ export function QurbanPeserta() {
           </div>
 
           {isLoading && <LoadingSpinner text="Memuat peserta..." />}
+          {isError && <p role="alert">Daftar peserta belum dapat dimuat. <Button type="button" variant="link" onClick={() => void refetch()}>Coba lagi</Button></p>}
 
-          {!isLoading && shares.length === 0 && (
+          {!isLoading && !isError && shares.length === 0 && (
             <EmptyState
               icon={Users}
               title="Peserta belum ada"
@@ -295,7 +281,7 @@ export function QurbanPeserta() {
                   <TableHeader>
                     <TableRow>
                       <TableHead className="w-12">No.</TableHead>
-                      <TableHead>Nama Muzakki</TableHead>
+                      <TableHead>Peserta Qurban</TableHead>
                       <TableHead>Hewan</TableHead>
                       <TableHead>Event</TableHead>
                       <TableHead className="text-center">Slot ke-</TableHead>
@@ -312,6 +298,12 @@ export function QurbanPeserta() {
                         </TableCell>
                         <TableCell>
                           <div className="font-medium">{share.muzakki_nama}</div>
+                          {share.identitas_snapshot?.nama && share.identitas_snapshot.nama !== share.muzakki_nama && <div className="text-xs text-muted-foreground">Saat dicatat: {share.identitas_snapshot.nama}</div>}
+                          {!share.identitas_snapshot && <div className="text-xs text-muted-foreground">Identitas saat pencatatan tidak tersedia</div>}
+                          {share.legacy_source_context?.source_name && <div className="text-xs text-muted-foreground">Nama pada sumber lama: {share.legacy_source_context.source_name}</div>}
+                          {share.context_snapshot?.registrant && <div className="text-xs text-muted-foreground">Pendaftar saat dicatat: {share.context_snapshot.registrant.nama}</div>}
+                          {share.context_snapshot?.payer && <div className="text-xs text-muted-foreground">Pembayar saat dicatat: {share.context_snapshot.payer.nama}</div>}
+                          {share.context_snapshot?.representative && <div className="text-xs text-muted-foreground">Perwakilan saat dicatat: {share.context_snapshot.representative.nama}</div>}
                           {share.muzakki_no_telp && (
                             <div className="text-xs text-muted-foreground">{share.muzakki_no_telp}</div>
                           )}
@@ -347,6 +339,7 @@ export function QurbanPeserta() {
                           >
                             {share.status_pembayaran === 'lunas' ? 'Lunas' : 'Belum Bayar'}
                           </Badge>
+                          {share.payment_note && <div className="text-xs text-muted-foreground">Catatan: {share.payment_note}</div>}
                         </TableCell>
                         <TableCell className="text-right">
                           <DropdownMenu>
@@ -362,11 +355,10 @@ export function QurbanPeserta() {
                                 <DropdownMenuItem
                                   onClick={() => {
                                     setShareToTogglePayment(share)
-                                    setPaymentDialogOpen(true)
                                   }}
                                 >
                                   <CreditCard className="mr-2 h-4 w-4" />
-                                  Edit Status Bayar
+                                  Pembayaran dan catatan
                                 </DropdownMenuItem>
                               )}
 
@@ -375,17 +367,6 @@ export function QurbanPeserta() {
                                 <FileText className="mr-2 h-4 w-4" />
                                 Lihat Bukti Qurban
                               </DropdownMenuItem>
-
-                              {/* Generate Kupon — only if lunas and no coupon */}
-                              {canWrite && share.status_pembayaran === 'lunas' && !share.coupon && (
-                                <DropdownMenuItem
-                                  onClick={() => handleGenerateCoupon(share)}
-                                  disabled={generateCoupon.isPending}
-                                >
-                                  <Ticket className="mr-2 h-4 w-4" />
-                                  Generate Kupon
-                                </DropdownMenuItem>
-                              )}
 
                               {/* Lihat Kupon — only if coupon exists */}
                               {share.coupon && (
@@ -435,40 +416,7 @@ export function QurbanPeserta() {
         </CardContent>
       </Card>
 
-      {/* Toggle payment confirmation */}
-      <AlertDialog open={paymentDialogOpen} onOpenChange={setPaymentDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Ubah Status Pembayaran?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {shareToTogglePayment && (
-                <>
-                  Ubah status pembayaran{' '}
-                  <span className="font-semibold">{shareToTogglePayment.muzakki_nama}</span>{' '}
-                  dari{' '}
-                  <span className="font-semibold">
-                    {shareToTogglePayment.status_pembayaran === 'lunas' ? 'Lunas' : 'Belum Bayar'}
-                  </span>{' '}
-                  menjadi{' '}
-                  <span className="font-semibold">
-                    {shareToTogglePayment.status_pembayaran === 'lunas' ? 'Belum Bayar' : 'Lunas'}
-                  </span>
-                  ?
-                </>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Batal</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => shareToTogglePayment && handleTogglePayment(shareToTogglePayment)}
-              disabled={updatePayment.isPending}
-            >
-              {updatePayment.isPending ? 'Memperbarui...' : 'Konfirmasi'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {shareToTogglePayment && <QurbanPaymentDialog share={shareToTogglePayment} onClose={() => setShareToTogglePayment(null)} />}
 
       {/* Delete confirmation */}
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
@@ -507,6 +455,7 @@ export function QurbanPeserta() {
           queryClient.invalidateQueries({ queryKey: ['qurban-shares-flat'] })
         }}
       />
+      <QurbanLegacyReview open={showLegacyReview} onClose={() => setShowLegacyReview(false)} />
     </div>
   )
 }

@@ -9,7 +9,13 @@ BEGIN
     INSERT INTO auth.sessions(id,user_id) VALUES(session_id,u);
     INSERT INTO public.users(id,nama_lengkap,email,role,is_active) VALUES(a,'Admin Uji',a::text||'@example.test','admin',true);
     INSERT INTO public.muzakki(id,nama_kk,alamat,jenis_identitas,identitas_terverifikasi) VALUES(p,'Orang Uji','Alamat','individu',true);
-    INSERT INTO public.loan_customers(id,person_id,auth_user_id,created_by) VALUES(c,p,u,a);
+    -- Identitas dan akun sintetis mengikuti prasyarat Kontak yang berlaku.
+  PERFORM set_config('request.jwt.claim.sub',a::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'session_id',a)::text,true);
+  INSERT INTO public.contacts(id,full_name) VALUES(p,'Nasabah fixture');
+  INSERT INTO public.contact_source_mappings(source_system,source_table,source_id,source_version,source_kind,status,contact_id) VALUES('legacy','muzakki',p::text,'fixture','individual','linked',p);
+  INSERT INTO public.contact_account_links(auth_user_id,contact_id,created_by,reason) VALUES(u,p,a,'Fixture regresi');
+  INSERT INTO public.loan_customers(id,person_id,auth_user_id,created_by) VALUES(c,p,u,a);
     INSERT INTO public.loans(id,loan_number,customer_id,purpose,principal,status,created_by,notes)
       VALUES(l,'TEST-'||l::text,c,'Uji',1000,'active',a,'CATATAN RAHASIA');
     INSERT INTO public.loan_installments(loan_id,installment_number,due_date,amount) VALUES(l,1,current_date+7,1000);

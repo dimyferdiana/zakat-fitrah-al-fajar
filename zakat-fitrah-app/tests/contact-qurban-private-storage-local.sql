@@ -1,0 +1,23 @@
+BEGIN;
+INSERT INTO storage.buckets(id,name,public) VALUES('qurban-photos','qurban-photos',false) ON CONFLICT(id) DO UPDATE SET public=false;
+INSERT INTO storage.objects(bucket_id,name) VALUES('qurban-photos','sintetis/photo.jpg');
+INSERT INTO auth.users(id,email) VALUES('00000000-0000-4000-8000-000000000881','viewer-photo@example.test');
+INSERT INTO auth.sessions(id,user_id) VALUES('00000000-0000-4000-8000-000000000881','00000000-0000-4000-8000-000000000881');
+INSERT INTO public.users(id,email,nama_lengkap,role,is_active) VALUES('00000000-0000-4000-8000-000000000881','viewer-photo@example.test','Viewer Foto','viewer',true);
+GRANT USAGE ON SCHEMA storage TO authenticated,anon;
+GRANT SELECT,INSERT ON storage.objects TO authenticated;
+GRANT SELECT ON storage.objects TO anon;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000201',true);
+SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000201","session_id":"00000000-0000-4000-8000-000000000201"}',true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM storage.objects WHERE bucket_id='qurban-photos' AND name='sintetis/photo.jpg') THEN RAISE EXCEPTION 'petugas tidak dapat melihat foto privat'; END IF; END $$;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000881',true);
+SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000881","session_id":"00000000-0000-4000-8000-000000000881"}',true);
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM storage.objects WHERE bucket_id='qurban-photos' AND name='sintetis/photo.jpg') THEN RAISE EXCEPTION 'viewer dapat membaca foto privat'; END IF;
+ BEGIN INSERT INTO storage.objects(bucket_id,name) VALUES('qurban-photos','sintetis/viewer.jpg'); RAISE EXCEPTION 'viewer dapat menulis foto'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF EXISTS(SELECT 1 FROM storage.objects WHERE bucket_id='qurban-photos' AND name='sintetis/photo.jpg') THEN RAISE EXCEPTION 'anon dapat membaca foto privat'; END IF; END $$;
+ROLLBACK;

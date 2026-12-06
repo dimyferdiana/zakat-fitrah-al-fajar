@@ -74,7 +74,7 @@ function useQurbanEventCounts() {
   })
 }
 
-export function QurbanEvents() {
+export function QurbanEvents({ embedded = false }: { embedded?: boolean }) {
   const { hasRole } = useAuth()
   const isAdmin = hasRole(['admin', 'petugas'])
 
@@ -120,6 +120,7 @@ export function QurbanEvents() {
   return (
     <div className="space-y-6">
       <PageHeader
+        showSeparator={!embedded}
         title="Manajemen Event Qurban"
         description="Kelola event qurban dan lihat statistik per event"
         action={

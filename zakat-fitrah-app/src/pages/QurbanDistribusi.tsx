@@ -1,8 +1,8 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { format } from 'date-fns'
 import { id } from 'date-fns/locale'
-import { MoreHorizontal, QrCode, UserPlus, Clock, Download, X } from 'lucide-react'
+import { MoreHorizontal, QrCode, Clock, Download, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -51,11 +51,15 @@ import {
   useRedeemCouponManually,
   useCancelCoupon,
   useUpdateCouponExpiry,
+  fetchQurbanCouponsForIds,
 } from '@/hooks/useQurbanCoupons'
 import { useMustahikList, useKategoriMustahik } from '@/hooks/useMustahik'
 import { CouponDetailDialog } from '@/components/qurban/CouponDetailDialog'
-import { MustahikCouponPicker } from '@/components/qurban/MustahikCouponPicker'
 import { PengurbanCouponPanel } from '@/components/qurban/PengurbanCouponPanel'
+import { QurbanEntitlements } from '@/components/qurban/QurbanEntitlements'
+import { QurbanRecipientSelector } from '@/components/qurban/QurbanRecipientSelector'
+import { QurbanCouponIdentityReview } from '@/components/qurban/QurbanCouponIdentityReview'
+import { useAuth } from '@/lib/auth'
 import { BulkCouponDownloader, type BulkDownloadItem } from '@/components/qurban/BulkCouponDownloader'
 import { PaginationBar } from '@/components/ui/pagination-bar'
 import type { QurbanCouponWithRecipient } from '@/types/qurban'
@@ -199,9 +203,12 @@ const PAGE_SIZE_OPTIONS = [20, 50, 100]
 
 export function QurbanDistribusi() {
   const navigate = useNavigate()
+  const { hasRole } = useAuth()
+  const canSetEntitlements = hasRole(['admin', 'petugas'])
 
   // ---- UI state ----
   const [selectedEventId, setSelectedEventId] = useState<string>('')
+  const [entitlementVersion, setEntitlementVersion] = useState(0)
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [kategoriFilter, setKategoriFilter] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -217,7 +224,6 @@ export function QurbanDistribusi() {
   const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 })
 
   // Dialogs
-  const [pickerOpen, setPickerOpen] = useState(false)
   const [detailOpen, setDetailOpen] = useState(false)
   const [detailCoupon, setDetailCoupon] = useState<QurbanCouponWithRecipient | null>(null)
 
@@ -225,6 +231,8 @@ export function QurbanDistribusi() {
   const [redeemTarget, setRedeemTarget] = useState<QurbanCouponWithRecipient | null>(null)
   // AlertDialog: cancel confirmation
   const [cancelTarget, setCancelTarget] = useState<QurbanCouponWithRecipient | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const cancelRequest = useRef(crypto.randomUUID())
 
   // ---- Data ----
   const { data: events = [] } = useQurbanEventList()
@@ -232,15 +240,6 @@ export function QurbanDistribusi() {
   const { data: mustahikAll } = useMustahikList({ status: 'aktif', limit: 500 })
 
   const selectedEvent = events.find((e) => e.id === selectedEventId)
-
-  // Build mustahik lookup map
-  const mustahikMap = useMemo<Map<string, string>>(() => {
-    const map = new Map<string, string>()
-    for (const m of mustahikAll?.data ?? []) {
-      map.set(m.id, m.nama)
-    }
-    return map
-  }, [mustahikAll])
 
   // Coupon list query
   const { data: couponData, isLoading: couponsLoading } = useQurbanCouponsByEvent(
@@ -279,13 +278,13 @@ export function QurbanDistribusi() {
 
       // Search by mustahik name
       if (searchQuery) {
-        const name = mustahikMap.get(c.recipient_id) ?? ''
+        const name = c.document_identity?.identity_name ?? ''
         if (!name.toLowerCase().includes(searchQuery.toLowerCase())) return false
       }
 
       return true
     })
-  }, [allCoupons, statusFilter, kategoriFilter, searchQuery, mustahikMap, mustahikAll])
+  }, [allCoupons, statusFilter, kategoriFilter, searchQuery, mustahikAll])
 
   // Checkbox helpers
   const currentPageIds = filteredCoupons.map((c) => c.id)
@@ -313,16 +312,18 @@ export function QurbanDistribusi() {
     })
   }
 
-  const handleBulkDownload = () => {
-    const selected = filteredCoupons.filter((c) => selectedIds.has(c.id))
+  const handleBulkDownload = async () => {
+    setBulkDownloading(true)
+    try {
+    const selected = await fetchQurbanCouponsForIds(selectedEventId, Array.from(selectedIds))
     const items: BulkDownloadItem[] = selected.map((c) => ({
       coupon: c,
-      recipientName: mustahikMap.get(c.recipient_id) ?? '—',
+      recipientName: c.document_identity?.identity_name ?? 'Identitas belum ditinjau',
       eventName: selectedEvent?.nama ?? '',
     }))
     setBulkItems(items)
     setBulkProgress({ done: 0, total: items.length })
-    setBulkDownloading(true)
+    } catch { setBulkDownloading(false); toast.error('Gagal memuat seluruh kupon yang dipilih.') }
   }
 
   // Active coupon IDs for "Update Expiry Semua"
@@ -344,14 +345,18 @@ export function QurbanDistribusi() {
 
   const handleConfirmRedeem = async () => {
     if (!redeemTarget) return
-    await redeemMutation.mutateAsync({ couponId: redeemTarget.id, eventId: selectedEventId })
-    setRedeemTarget(null)
+    try {
+      await redeemMutation.mutateAsync({ couponId: redeemTarget.id, eventId: selectedEventId })
+      setRedeemTarget(null)
+    } catch { /* The mutation displays the server's validation result. */ }
   }
 
   const handleConfirmCancel = async () => {
-    if (!cancelTarget) return
-    await cancelMutation.mutateAsync({ couponId: cancelTarget.id, eventId: selectedEventId })
-    setCancelTarget(null)
+    if (!cancelTarget || !cancelReason.trim()) return
+    try {
+      await cancelMutation.mutateAsync({ couponId: cancelTarget.id, eventId: selectedEventId, reason: cancelReason.trim(), requestId: cancelRequest.current })
+      setCancelTarget(null); setCancelReason(''); cancelRequest.current = crypto.randomUUID()
+    } catch { /* Keep the same request ID for a retry. */ }
   }
 
   const totalPages = Math.ceil(totalCount / pageSize)
@@ -363,7 +368,7 @@ export function QurbanDistribusi() {
 
   // ---- Detail dialog helpers ----
   const detailRecipientName = detailCoupon
-    ? (mustahikMap.get(detailCoupon.recipient_id) ?? '—')
+    ? (detailCoupon.document_identity?.identity_name ?? 'Identitas belum ditinjau')
     : ''
 
   const detailEventName = selectedEvent?.nama ?? ''
@@ -379,14 +384,6 @@ export function QurbanDistribusi() {
           </div>
           {selectedEventId && (
             <div className="flex flex-col gap-2 sm:flex-row sm:gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPickerOpen(true)}
-              >
-                <UserPlus className="h-4 w-4 mr-2" />
-                Tambah Peserta Distribusi
-              </Button>
               <UpdateAllExpiryButton activeCouponIds={activeCouponIds} eventId={selectedEventId} />
               <Button
                 size="sm"
@@ -437,7 +434,12 @@ export function QurbanDistribusi() {
           <TabsList>
             <TabsTrigger value="mustahik">Warga / Mustahik</TabsTrigger>
             <TabsTrigger value="pengurban">Pengurban</TabsTrigger>
+            {canSetEntitlements && <TabsTrigger value="hak">Hak penerima</TabsTrigger>}
+            {canSetEntitlements && <TabsTrigger value="review">Pemetaan kupon</TabsTrigger>}
           </TabsList>
+
+          {canSetEntitlements && <TabsContent value="hak" className="mt-4 space-y-5"><QurbanEntitlements key={selectedEventId} eventId={selectedEventId} eventName={selectedEvent?.nama ?? ''} onSaved={() => setEntitlementVersion(v => v + 1)} /><QurbanRecipientSelector key={`select-${selectedEventId}-${entitlementVersion}`} eventId={selectedEventId} eventName={selectedEvent?.nama ?? ''} /></TabsContent>}
+          {canSetEntitlements && <TabsContent value="review" className="mt-4"><QurbanCouponIdentityReview key={`review-${selectedEventId}`} eventId={selectedEventId} /></TabsContent>}
 
           {/* ---- Mustahik tab ---- */}
           <TabsContent value="mustahik" className="space-y-5 mt-4">
@@ -540,7 +542,7 @@ export function QurbanDistribusi() {
                     </TableRow>
                   ) : (
                     filteredCoupons.map((coupon) => {
-                      const mustahikName = mustahikMap.get(coupon.recipient_id) ?? '—'
+                      const mustahikName = coupon.document_identity?.identity_name ?? 'Identitas belum ditinjau'
                       const fullMustahik = mustahikAll?.data?.find((m) => m.id === coupon.recipient_id)
                       const kategoriNama = fullMustahik?.kategori_mustahik?.nama ?? '—'
                       const ds = getDisplayStatus(coupon)
@@ -582,7 +584,7 @@ export function QurbanDistribusi() {
                                 <DropdownMenuItem onClick={() => handleViewDetail(coupon)}>
                                   Lihat Kupon
                                 </DropdownMenuItem>
-                                {isActive && (
+                                {isActive && coupon.document_identity?.verified && canSetEntitlements && (
                                   <>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem
@@ -598,7 +600,7 @@ export function QurbanDistribusi() {
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem
                                       className="text-red-600 focus:text-red-600"
-                                      onClick={() => setCancelTarget(coupon)}
+                                      onClick={() => { setCancelReason(''); cancelRequest.current = crypto.randomUUID(); setCancelTarget(coupon) }}
                                     >
                                       Batalkan Kupon
                                     </DropdownMenuItem>
@@ -639,17 +641,6 @@ export function QurbanDistribusi() {
         </Tabs>
       )}
 
-      {/* Mustahik Coupon Picker */}
-      {pickerOpen && selectedEvent && (
-        <MustahikCouponPicker
-          open={pickerOpen}
-          onOpenChange={setPickerOpen}
-          eventId={selectedEventId}
-          eventName={selectedEvent.nama}
-          eventTanggal={selectedEvent.tanggal}
-        />
-      )}
-
       {/* Coupon Detail Dialog */}
       <CouponDetailDialog
         open={detailOpen}
@@ -672,7 +663,7 @@ export function QurbanDistribusi() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Batal</AlertDialogCancel>
-            <AlertDialogAction onClick={handleConfirmRedeem}>Konfirmasi</AlertDialogAction>
+            <AlertDialogAction disabled={redeemMutation.isPending} onClick={event => { event.preventDefault(); void handleConfirmRedeem() }}>Konfirmasi</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -687,11 +678,13 @@ export function QurbanDistribusi() {
               Mustahik tidak akan bisa menebus kupon ini.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <label className="block text-sm">Alasan pembatalan<Input value={cancelReason} onChange={e => { setCancelReason(e.target.value); cancelRequest.current = crypto.randomUUID() }} /></label>
           <AlertDialogFooter>
             <AlertDialogCancel>Batal</AlertDialogCancel>
             <AlertDialogAction
               className="bg-red-600 hover:bg-red-700"
-              onClick={handleConfirmCancel}
+              disabled={!cancelReason.trim() || cancelMutation.isPending}
+              onClick={event => { event.preventDefault(); void handleConfirmCancel() }}
             >
               Batalkan Kupon
             </AlertDialogAction>
@@ -713,13 +706,13 @@ export function QurbanDistribusi() {
               ? `${bulkProgress.done}/${bulkProgress.total}`
               : 'Download'}
           </Button>
-          <button
+          <Button type="button" variant="ghost" size="icon"
             onClick={() => setSelectedIds(new Set())}
             className="text-muted-foreground hover:text-foreground transition-colors"
             aria-label="Batal pilih"
           >
             <X className="h-4 w-4" />
-          </button>
+          </Button>
         </div>
       )}
 
@@ -728,11 +721,12 @@ export function QurbanDistribusi() {
         <BulkCouponDownloader
           items={bulkItems}
           onProgress={(done, total) => setBulkProgress({ done, total })}
-          onDone={() => {
+          onDone={({ saved, failed }) => {
             setBulkDownloading(false)
             setBulkItems([])
             setSelectedIds(new Set())
-            toast.success(`${bulkProgress.total} kupon berhasil diunduh`)
+            if (failed) toast.warning(`${saved} kupon diunduh; ${failed} gagal atau perlu ditinjau.`)
+            else toast.success(`${saved} kupon berhasil diunduh`)
           }}
         />
       )}

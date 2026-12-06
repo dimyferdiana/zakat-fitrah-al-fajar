@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -32,8 +33,8 @@ import {
 import type { Mustahik, KategoriMustahik } from '@/hooks/useMustahik';
 
 const formSchema = z.object({
-  nama: z.string().min(3, { message: 'Nama minimal 3 karakter' }),
-  alamat: z.string().min(5, { message: 'Alamat minimal 5 karakter' }),
+  nama: z.string().min(1, { message: 'Nama wajib diisi' }),
+  alamat: z.string(),
   kategori_id: z.string().min(1, { message: 'Pilih kategori mustahik' }),
   jumlah_anggota: z.number().min(1, { message: 'Jumlah anggota minimal 1' }),
   no_telp: z.string().optional(),
@@ -49,6 +50,7 @@ interface MustahikFormProps {
   editData?: Mustahik | null;
   isSubmitting: boolean;
   kategoriList: KategoriMustahik[];
+  returnContext?: { search: string; kategori: string; status: string; page: number; selectedTahun?: string | null; years?: string[]; categories?: string[]; statuses?: ('aktif' | 'non-aktif')[]; view?: 'list' | 'card' };
 }
 
 export function MustahikForm({
@@ -58,6 +60,7 @@ export function MustahikForm({
   editData,
   isSubmitting,
   kategoriList,
+  returnContext,
 }: MustahikFormProps) {
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -115,6 +118,7 @@ export function MustahikForm({
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4">
+            {editData && <div className="rounded-md border p-3 text-sm">Identitas dikelola melalui Kontak. {editData.contact_id ? <Button asChild variant="link"><Link state={{ mustahikContext: returnContext }} to={`/data-master/kontak?contact=${encodeURIComponent(editData.contact_id)}&returnTo=%2Fmustahik`}>Buka Kontak</Link></Button> : 'Hubungkan Kontak dari daftar untuk memperbarui identitas.'}</div>}
             {/* Nama */}
             <FormField
               control={form.control}
@@ -123,7 +127,7 @@ export function MustahikForm({
                 <FormItem>
                   <FormLabel>Nama Lengkap *</FormLabel>
                   <FormControl>
-                    <Input placeholder="Contoh: Ahmad bin Abdullah" {...field} />
+                    <Input placeholder="Contoh: Ahmad bin Abdullah" {...field} readOnly={!!editData} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -142,6 +146,7 @@ export function MustahikForm({
                       placeholder="Masukkan alamat lengkap"
                       rows={3}
                       {...field}
+                      readOnly={!!editData}
                     />
                   </FormControl>
                   <FormMessage />
@@ -186,7 +191,7 @@ export function MustahikForm({
                     <FormLabel>Jumlah Anggota Keluarga *</FormLabel>
                     <FormControl>
                       <Input
-                        type="number"
+                        selectZeroOnFocus type="number"
                         min={1}
                         placeholder="1"
                         {...field}
@@ -212,6 +217,7 @@ export function MustahikForm({
                       type="tel"
                       placeholder="Contoh: 081234567890"
                       {...field}
+                      readOnly={!!editData}
                     />
                   </FormControl>
                   <FormDescription>Opsional</FormDescription>

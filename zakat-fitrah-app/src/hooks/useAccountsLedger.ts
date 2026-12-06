@@ -23,6 +23,7 @@ export interface AccountsListFilters {
   is_active?: boolean;
   account_channel?: AccountChannel | 'semua';
 }
+export type AccountLedgerWithBalance = AccountLedgerEntry & { saldo_hitung_rp: number };
 
 export interface AccountLedgerFilters {
   entry_type?: AccountLedgerEntryType | 'semua';
@@ -65,7 +66,10 @@ export function useAccountsList(filters?: AccountsListFilters) {
   return useQuery({
     queryKey: ['accounts-list', filters],
     queryFn: async (): Promise<Account[]> => {
-      if (OFFLINE_MODE) return [];
+      if (OFFLINE_MODE) {
+        const demoAccounts: Account[] = [{ id: 'demo-kas', account_name: 'KAS (demo)', account_channel: 'kas', is_active: true, metadata: {}, sort_order: 1, created_by: null, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' }];
+        return demoAccounts.filter(account => (filters?.is_active === undefined || account.is_active === filters.is_active) && (!filters?.account_channel || filters.account_channel === 'semua' || account.account_channel === filters.account_channel));
+      }
 
       let query = supabase
         .from('accounts')
@@ -202,17 +206,19 @@ export function useAccountLedger(accountId?: string, filters?: AccountLedgerFilt
   return useQuery({
     queryKey: ['account-ledger', accountId, filters],
     enabled: Boolean(accountId),
-    queryFn: async (): Promise<{ data: AccountLedgerEntry[]; count: number }> => {
+    queryFn: async (): Promise<{ data: AccountLedgerWithBalance[]; count: number }> => {
       if (!accountId || OFFLINE_MODE) {
         return { data: [], count: 0 };
       }
 
-      let query = supabase
-        .from('account_ledger_entries')
+      let query = untypedSchemaClient
+        .from('account_ledger_balances_v1')
         .select('*', { count: 'exact' })
         .eq('account_id', accountId)
         .order('entry_date', { ascending: false })
-        .order('created_at', { ascending: false });
+        .order('effective_at', { ascending: false })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false });
 
       if (filters?.entry_type && filters.entry_type !== 'semua') {
         query = query.eq('entry_type', filters.entry_type);
@@ -243,7 +249,7 @@ export function useAccountLedger(accountId?: string, filters?: AccountLedgerFilt
       if (error) throw error;
 
       return {
-        data: (data || []) as AccountLedgerEntry[],
+        data: (data || []) as AccountLedgerWithBalance[],
         count: count || 0,
       };
     },
@@ -270,26 +276,28 @@ export function useCreateManualLedgerEntry() {
         throw new Error('Nominal harus lebih besar dari 0');
       }
 
-      const { data: latestEntryRaw, error: latestError } = await supabase
-        .from('account_ledger_entries')
-        .select('running_balance_after_rp')
+      const { data: latestEntryRaw, error: latestError } = await untypedSchemaClient
+        .from('account_ledger_balances_v1')
+        .select('saldo_hitung_rp')
         .eq('account_id', input.account_id)
         .order('entry_date', { ascending: false })
+        .order('effective_at', { ascending: false })
         .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
         .limit(1)
         .maybeSingle();
 
       if (latestError) throw latestError;
 
-      const latestEntry = latestEntryRaw as { running_balance_after_rp: number | null } | null;
+      const latestEntry = latestEntryRaw as { saldo_hitung_rp: number | null } | null;
 
-      const runningBalanceBefore = Number(latestEntry?.running_balance_after_rp || 0);
+      const runningBalanceBefore = Number(latestEntry?.saldo_hitung_rp || 0);
       const runningBalanceAfter =
         input.entry_type === 'IN'
           ? runningBalanceBefore + input.amount_rp
           : input.entry_type === 'OUT'
             ? runningBalanceBefore - input.amount_rp
-            : runningBalanceBefore;
+            : runningBalanceBefore + input.amount_rp;
 
       const now = new Date();
       const payload = {

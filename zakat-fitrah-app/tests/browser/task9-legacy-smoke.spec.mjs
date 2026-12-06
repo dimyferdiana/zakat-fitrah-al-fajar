@@ -9,11 +9,21 @@ test('staff can open legacy modules and find a synthetic person',async ({browser
     const admin=await f.authUser('admin'), name=`Regresi ${randomUUID()}`;
     await f.person(name);
     context=await browser.newContext(); const page=await context.newPage();
+    // This smoke test runs against the pre-migration local stack; real RPC is covered in the isolated contact API suite.
+    await page.route('**/rest/v1/rpc/zakat_muzakki_list_v1',async route=>{
+      const args=route.request().postDataJSON(); let query=admin.api.from('muzakki').select('id,nama_kk,alamat,no_telp',{count:'exact'}).order('nama_kk');
+      if(args.p_search) query=query.ilike('nama_kk',`%${args.p_search}%`);
+      const from=(args.p_page-1)*args.p_page_size; const result=await query.range(from,from+args.p_page_size-1);
+      if(result.error) return route.fulfill({status:500,json:{message:result.error.message}});
+      return route.fulfill({status:200,json:{data:result.data,count:result.count}});
+    });
     await page.goto('/login'); await page.getByLabel('Email',{exact:true}).fill(admin.email); await page.getByLabel('Password',{exact:true}).fill(admin.password);
     await page.getByRole('button',{name:'Login',exact:true}).click(); await expect(page).toHaveURL(/\/dashboard$/);
-    await page.goto('/data-master/warga'); await expect(page.getByRole('heading',{name:'Jamaah / Data Orang'})).toBeVisible();
-    await page.getByPlaceholder('Cari nama, alamat, atau telepon...').fill(name);
+    await page.goto('/muzakki'); await expect(page.getByRole('heading',{name:'Daftar Muzakki'}).first()).toBeVisible();
+    await page.getByPlaceholder('Cari nama atau alamat...').fill(name);
     await expect(page.getByRole('cell',{name:new RegExp(name)}).first()).toBeVisible();
+    await page.goto('/data-master/warga'); await expect(page).toHaveURL(/\/data-master\/kontak$/);
+    await expect(page.getByRole('heading',{name:'Kontak',level:2})).toBeVisible();
     await page.goto('/accounts');
     await page.getByRole('button',{name:'Tambah Rekening'}).first().click();
     const accountDialog=page.getByRole('dialog');
@@ -24,8 +34,8 @@ test('staff can open legacy modules and find a synthetic person',async ({browser
     await expect(accountDialog.getByPlaceholder('Contoh: Kas Utama')).toHaveValue('');
     await page.keyboard.press('Escape');
     for(const [route,heading] of [
-      ['/data-master/mustahik','Mustahik'],['/muzakki','Master Data Muzakki'],['/penerimaan-uang','Penerimaan Uang'],
-      ['/penerimaan-beras','Penerimaan Beras'],['/mustahik','Manajemen Mustahik'],['/distribusi','Distribusi Zakat'],
+      ['/data-master/mustahik','Mustahik'],['/muzakki','Daftar Muzakki'],['/penerimaan-uang','Penerimaan Uang'],
+      ['/penerimaan-beras','Penerimaan Beras'],['/mustahik','Daftar Mustahik'],['/distribusi','Distribusi Zakat'],
       ['/qurban','Data Qurban'],['/sedekah-receipt','Bukti Sedekah'],
     ]) {
       await page.goto(route); await expect(page.getByRole('heading',{name:heading,exact:true}).first()).toBeVisible();

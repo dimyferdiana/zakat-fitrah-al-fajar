@@ -5,12 +5,19 @@ import { toast } from 'sonner';
 import { offlineStore } from '@/lib/offlineStore';
 import { isUuid } from '@/lib/utils';
 
-type DistributionAmount = { jenis_distribusi: string; jumlah: number | null };
+type DistributionAmount = { jenis_distribusi: string; jumlah: number | null; jumlah_beras_kg: number | null; jumlah_uang_rp: number | null };
+const distributionAmount = (d: DistributionAmount) => Number((d.jenis_distribusi === 'beras' ? d.jumlah_beras_kg : d.jumlah_uang_rp) ?? d.jumlah ?? 0);
 const distributionClient = supabase as unknown as SupabaseClient;
 
 const OFFLINE_MODE = import.meta.env.VITE_OFFLINE_MODE === 'true';
+async function fetchOnlineStok(tahunZakatId: string): Promise<StokSummary> {
+  const { data, error } = await distributionClient.rpc('zakat_stok_summary_v1', { p_year: tahunZakatId });
+  if (error) throw error;
+  return data as StokSummary;
+}
 // Interfaces
 export interface Distribusi {
+  identitas_snapshot?: { nama: string; alamat?: string | null; jumlah_anggota?: number } | null;
   id: string;
   mustahik_id: string;
   tahun_zakat_id: string;
@@ -40,6 +47,7 @@ export interface Distribusi {
 
 export interface DistribusiListParams {
   tahun_zakat_id?: string;
+  jenisFilters?: string[]; statusFilters?: string[]; tagIds?: string[];
   jenis_distribusi?: string;
   status?: string;
   tagId?: string;
@@ -58,6 +66,9 @@ export interface CreateDistribusiInput {
 }
 
 export interface StokSummary {
+  penyesuaian_beras?: number;
+  penyesuaian_uang?: number;
+  rekonsiliasi_belum_ditinjau?: number;
   total_pemasukan_beras: number;
   total_pemasukan_uang: number;
   total_distribusi_beras: number;
@@ -67,8 +78,9 @@ export interface StokSummary {
 }
 
 // Query: Fetch list distribusi with filters
-export function useDistribusiList(params: DistribusiListParams) {
+export function useDistribusiList(params: DistribusiListParams, options?: { enabled?: boolean }) {
   return useQuery({
+    enabled: options?.enabled ?? true,
     queryKey: ['distribusi-list', params],
     queryFn: async () => {
       if (OFFLINE_MODE) {
@@ -77,8 +89,7 @@ export function useDistribusiList(params: DistribusiListParams) {
       }
 
       if (params.tahun_zakat_id && !isUuid(params.tahun_zakat_id)) {
-        const result = offlineStore.getDistribusiList(params);
-        return { data: result.data, totalCount: result.count };
+        throw new Error('Tahun zakat tidak valid.');
       }
 
       let query = supabase
@@ -109,6 +120,10 @@ export function useDistribusiList(params: DistribusiListParams) {
         query = query.eq('tag_id', params.tagId);
       }
 
+      if (params.jenisFilters?.length) query = query.in('jenis_distribusi', params.jenisFilters as ('beras' | 'uang')[]);
+      if (params.statusFilters?.length) query = query.in('status', params.statusFilters as ('pending' | 'selesai')[]);
+      if (params.tagIds?.length) query = query.in('tag_id', params.tagIds);
+
       // Pagination
       const page = params.page || 1;
       const limit = params.limit || 20;
@@ -121,7 +136,7 @@ export function useDistribusiList(params: DistribusiListParams) {
       if (error) throw error;
 
       return {
-        data: (data || []) as Distribusi[],
+        data: (data || []).map(row => ({ ...row, jumlah: distributionAmount(row as DistributionAmount) })) as Distribusi[],
         totalCount: count || 0,
       };
     },
@@ -145,7 +160,7 @@ export function useDistribusiDetail(id: string | null) {
         .single();
 
       if (error) throw error;
-      return data;
+      return data ? { ...data, jumlah: distributionAmount(data as DistributionAmount) } : data;
     },
     enabled: !!id,
   });
@@ -167,49 +182,9 @@ export function useStokCheck(tahunZakatId: string | null) {
         };
       }
       if (OFFLINE_MODE) return offlineStore.getStokSummary(tahunZakatId);
-      if (!isUuid(tahunZakatId)) return offlineStore.getStokSummary(tahunZakatId);
+      if (!isUuid(tahunZakatId)) throw new Error('Tahun zakat tidak valid.');
 
-      // Get pemasukan totals
-      const { data: pemasukanData, error: pemasukanError } = await supabase
-        .from('pembayaran_zakat')
-        .select('jenis_zakat, jumlah_beras_kg, jumlah_uang_rp')
-        .eq('tahun_zakat_id', tahunZakatId);
-
-      if (pemasukanError) throw pemasukanError;
-
-      const totalBerasPemasukan = pemasukanData
-        ?.filter((p) => p.jenis_zakat === 'beras')
-        .reduce((sum, p) => sum + (p.jumlah_beras_kg || 0), 0) || 0;
-
-      const totalUangPemasukan = pemasukanData
-        ?.filter((p) => p.jenis_zakat === 'uang')
-        .reduce((sum, p) => sum + (p.jumlah_uang_rp || 0), 0) || 0;
-
-      // Get distribusi totals
-      const { data: distribusiData, error: distribusiError } = await supabase
-        .from('distribusi_zakat')
-        .select('jenis_distribusi, jumlah')
-        .eq('tahun_zakat_id', tahunZakatId)
-        .eq('status', 'selesai');
-
-      if (distribusiError) throw distribusiError;
-
-      const totalBerasDistribusi = (distribusiData as unknown as DistributionAmount[] | null)
-        ?.filter((d) => d.jenis_distribusi === 'beras')
-        .reduce((sum, d) => sum + (d.jumlah || 0), 0) || 0;
-
-      const totalUangDistribusi = (distribusiData as unknown as DistributionAmount[] | null)
-        ?.filter((d) => d.jenis_distribusi === 'uang')
-        .reduce((sum, d) => sum + (d.jumlah || 0), 0) || 0;
-
-      return {
-        total_pemasukan_beras: totalBerasPemasukan,
-        total_pemasukan_uang: totalUangPemasukan,
-        total_distribusi_beras: totalBerasDistribusi,
-        total_distribusi_uang: totalUangDistribusi,
-        sisa_beras: totalBerasPemasukan - totalBerasDistribusi,
-        sisa_uang: totalUangPemasukan - totalUangDistribusi,
-      };
+      return fetchOnlineStok(tahunZakatId);
     },
     enabled: !!tahunZakatId,
   });
@@ -221,13 +196,14 @@ export function useCreateDistribusi() {
 
   return useMutation({
     mutationFn: async (input: CreateDistribusiInput) => {
-      if (OFFLINE_MODE || !isUuid(input.tahun_zakat_id)) {
+      if (OFFLINE_MODE) {
         return offlineStore.addDistribusi({
           ...input,
           catatan: input.catatan ?? null,
           status: 'pending',
         });
       }
+      if (!isUuid(input.tahun_zakat_id)) throw new Error('Tahun zakat tidak valid.');
       // Prevent double distribution to the same mustahik in the same year
       const { data: existingDistribusi, error: existingError } = await supabase
         .from('distribusi_zakat')
@@ -242,27 +218,8 @@ export function useCreateDistribusi() {
         throw new Error('Mustahik ini sudah menerima zakat fitrah di tahun ini.');
       }
 
-      // Check stock first
-      const { data: stokData } = await supabase
-        .from('pembayaran_zakat')
-        .select('jenis_zakat, jumlah_beras_kg, jumlah_uang_rp')
-        .eq('tahun_zakat_id', input.tahun_zakat_id);
-
-      const { data: distribusiData } = await supabase
-        .from('distribusi_zakat')
-        .select('jenis_distribusi, jumlah')
-        .eq('tahun_zakat_id', input.tahun_zakat_id)
-        .eq('status', 'selesai');
-
-      const totalPemasukan = input.jenis_distribusi === 'beras'
-        ? stokData?.filter((p) => p.jenis_zakat === 'beras').reduce((s, p) => s + (p.jumlah_beras_kg || 0), 0) || 0
-        : stokData?.filter((p) => p.jenis_zakat === 'uang').reduce((s, p) => s + (p.jumlah_uang_rp || 0), 0) || 0;
-
-      const totalDistribusi = input.jenis_distribusi === 'beras'
-        ? (distribusiData as unknown as DistributionAmount[] | null)?.filter((d) => d.jenis_distribusi === 'beras').reduce((s, d) => s + (d.jumlah || 0), 0) || 0
-        : (distribusiData as unknown as DistributionAmount[] | null)?.filter((d) => d.jenis_distribusi === 'uang').reduce((s, d) => s + (d.jumlah || 0), 0) || 0;
-
-      const sisaStok = totalPemasukan - totalDistribusi;
+      const stock = await fetchOnlineStok(input.tahun_zakat_id);
+      const sisaStok = input.jenis_distribusi === 'beras' ? stock.sisa_beras : stock.sisa_uang;
 
       if (input.jumlah > sisaStok) {
         throw new Error(
@@ -283,6 +240,7 @@ export function useCreateDistribusi() {
           jumlah_uang_rp: input.jenis_distribusi === 'uang' ? input.jumlah : null,
           tanggal_distribusi: input.tanggal_distribusi,
           catatan: input.catatan || null,
+          tag_id: input.tag_id ?? null,
           status: 'pending',
           petugas_distribusi: user.id,
           created_by: user.id,
@@ -310,15 +268,17 @@ export function useUpdateDistribusiStatus() {
 
   return useMutation({
     mutationFn: async ({ id, status }: { id: string; status: 'pending' | 'selesai' }) => {
-      if (OFFLINE_MODE) return offlineStore.updateDistribusiStatus(id, status);
+      if (OFFLINE_MODE) { if (status === 'selesai' && offlineStore.getDistribusiById(id)?.status !== 'pending') throw new Error('Distribusi sudah berubah. Muat ulang data.'); return offlineStore.updateDistribusiStatus(id, status); }
       const { data, error } = await distributionClient.from('distribusi_zakat').update({
           status,
           updated_at: new Date().toISOString(),
         })
         .eq('id', id)
+        .eq('status', 'pending')
         .select();
 
       if (error) throw error;
+      if (!data?.length) throw new Error('Distribusi tidak tersedia atau statusnya sudah berubah. Muat ulang data.');
       return data;
     },
     onSuccess: (_, variables) => {
@@ -343,13 +303,16 @@ export function useDeleteDistribusi() {
 
   return useMutation({
     mutationFn: async (id: string) => {
-      if (OFFLINE_MODE) { offlineStore.deleteDistribusi(id); return; }
-      const { error } = await supabase
+      if (OFFLINE_MODE) { if (offlineStore.getDistribusiById(id)?.status !== 'pending') throw new Error('Distribusi tidak tersedia atau sudah selesai.'); offlineStore.deleteDistribusi(id); return; }
+      const { data, error } = await supabase
         .from('distribusi_zakat')
         .delete()
-        .eq('id', id);
+        .eq('id', id)
+        .eq('status', 'pending')
+        .select('id');
 
       if (error) throw error;
+      if (!data?.length) throw new Error('Distribusi tidak tersedia, sudah selesai, atau Anda tidak memiliki akses.');
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['distribusi-list'] });

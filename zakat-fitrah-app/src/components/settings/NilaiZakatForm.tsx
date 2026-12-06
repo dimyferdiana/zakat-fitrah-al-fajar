@@ -135,7 +135,7 @@ export function NilaiZakatForm({
                   <FormLabel>Tahun Masehi *</FormLabel>
                   <FormControl>
                     <Input
-                      type="number"
+                      selectZeroOnFocus type="number"
                       placeholder="2025"
                       {...field}
                       onChange={(e) => field.onChange(parseInt(e.target.value))}
@@ -155,7 +155,7 @@ export function NilaiZakatForm({
                   <FormLabel>Nilai Beras per Jiwa (kg) *</FormLabel>
                   <FormControl>
                     <Input
-                      type="number"
+                      selectZeroOnFocus type="number"
                       step="0.1"
                       placeholder="2.5"
                       {...field}
@@ -177,7 +177,7 @@ export function NilaiZakatForm({
                   <FormLabel>Nilai Uang per Jiwa (Rp) *</FormLabel>
                   <FormControl>
                     <Input
-                      type="number"
+                      selectZeroOnFocus type="number"
                       step="1000"
                       placeholder="45000"
                       {...field}

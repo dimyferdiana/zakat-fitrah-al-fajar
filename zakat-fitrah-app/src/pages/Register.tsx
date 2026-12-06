@@ -14,7 +14,7 @@ import { format } from 'date-fns';
 
 const registerSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(72, 'Password must be at most 72 characters'),
   confirmPassword: z.string(),
 }).refine((data) => data.password === data.confirmPassword, {
   message: "Passwords don't match",
@@ -38,7 +38,9 @@ export function Register() {
   const [invitationData, setInvitationData] = useState<InvitationData | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [registering, setRegistering] = useState(false);
+  const [registrationError, setRegistrationError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [confirmationSent, setConfirmationSent] = useState(false);
 
   const {
     register,
@@ -77,16 +79,18 @@ export function Register() {
     if (!token || !invitationData) return;
 
     setRegistering(true);
+    setRegistrationError(null);
     try {
-      await registerUserWithInvitation({
+      const result = await registerUserWithInvitation({
         token,
         email: data.email,
         password: data.password,
       });
+      setConfirmationSent(result.confirmation_sent === true);
       setSuccess(true);
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Registration failed';
-      setValidationError(errorMessage);
+      setRegistrationError(errorMessage);
     } finally {
       setRegistering(false);
     }
@@ -150,7 +154,7 @@ export function Register() {
             <Alert className="bg-green-50 border-green-200">
               <CheckCircle2 className="h-4 w-4 text-green-600" />
               <AlertDescription className="text-green-800">
-                Your account has been created successfully. Please check your email to confirm your account before logging in.
+                {confirmationSent ? 'Akun dan Kontak sudah terhubung. Periksa email untuk mengonfirmasi akun.' : 'Akun dan Kontak sudah terhubung, tetapi email konfirmasi belum terkirim. Hubungi admin sebelum masuk.'}
               </AlertDescription>
             </Alert>
             <Button
@@ -175,6 +179,7 @@ export function Register() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {registrationError && <Alert variant="destructive" className="mb-4" role="alert"><AlertCircle className="h-4 w-4" /><AlertDescription>{registrationError}</AlertDescription></Alert>}
           <Alert className="mb-4">
             <AlertDescription>
               <div className="space-y-1 text-sm">

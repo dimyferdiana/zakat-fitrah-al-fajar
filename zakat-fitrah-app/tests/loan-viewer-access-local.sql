@@ -50,6 +50,8 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub',admin_id::text,true);
   PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',admin_id::text,'session_id',admin_id::text)::text,true);
   PERFORM public.loan_set_viewer_access(viewer_id,true);
+  -- Penonaktifan mencabut sesi; login baru membuat sesi sintetis kembali.
+  INSERT INTO auth.sessions(id,user_id) VALUES(viewer_id,viewer_id) ON CONFLICT DO NOTHING;
   PERFORM set_config('test.loan_viewer',viewer_id::text,true);
   PERFORM set_config('test.loan_viewer_loan',loan_id::text,true);
   RAISE NOTICE 'PASS: viewer dengan izin eksplisit, penonaktifan dan pencabutan';

@@ -24,6 +24,9 @@ BEGIN
   BEGIN PERFORM public.loan_link_customer_account(customer_id,account_id); EXCEPTION WHEN raise_exception THEN rejected := true; END;
   IF NOT rejected THEN RAISE EXCEPTION 'Identitas nonaktif harus ditolak'; END IF;
   PERFORM public.person_set_active(person_id,true);
+  -- Setelah verifikasi individu, siapkan pemetaan dan tautan akun Kontak.
+  PERFORM public.contact_review_source_v1(gen_random_uuid(),person_id,public.contact_source_version_v1(person_id),'create',NULL,'Identitas fixture diperiksa');
+  INSERT INTO public.contact_account_links(auth_user_id,contact_id,created_by,reason) VALUES(account_id,person_id,admin_id,'Fixture regresi');
   PERFORM set_config('request.jwt.claim.sub',staff_id::text,true);
   PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',staff_id::text,'session_id',staff_id::text)::text,true);
   rejected := false;

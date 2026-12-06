@@ -115,6 +115,8 @@ export function useCreateQurbanAnimal() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['qurban-animals', variables.event_id] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       toast.success('Hewan qurban berhasil ditambahkan')
     },
     onError: (error: Error) => {
@@ -160,6 +162,8 @@ export function useUpdateQurbanAnimal() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['qurban-animals', variables.event_id] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       queryClient.invalidateQueries({ queryKey: ['qurban-animal-detail', variables.id] })
       toast.success('Data hewan qurban berhasil diperbarui')
     },
@@ -230,6 +234,8 @@ export function useDeleteQurbanAnimal() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['qurban-animals', variables.event_id] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       toast.success('Hewan qurban berhasil dihapus')
     },
     onError: (error: Error) => {

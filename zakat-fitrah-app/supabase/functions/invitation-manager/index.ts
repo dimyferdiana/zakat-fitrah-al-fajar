@@ -30,11 +30,17 @@ const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
+async function retryBinding(secret:string, scope:string, password:string):Promise<string> {
+  const enc=new TextEncoder(); const key=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const bytes=new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(`invitation\u0000${scope}\u0000${password}`)));
+  return Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('');
+}
 
 interface InvitationRequest {
   action: 'createInvitation' | 'validateInvitation' | 'registerUser';
   email?: string;
-  role?: 'admin' | 'petugas';
+  role?: 'admin' | 'petugas' | 'viewer';
+  contactId?: string;
   token?: string;
   password?: string;
 }
@@ -64,7 +70,7 @@ serve(async (req: RequestEvent) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     );
 
-    const { action, email, role, token, password }: InvitationRequest = await req.json();
+    const { action, email, role, contactId, token, password }: InvitationRequest = await req.json();
 
     // ============================================
     // CREATE INVITATION
@@ -77,9 +83,9 @@ serve(async (req: RequestEvent) => {
         );
       }
 
-      if (!email || !role) {
+      if (!email || !role || !contactId) {
         return new Response(
-          JSON.stringify({ error: 'Email and role are required' }),
+          JSON.stringify({ error: 'Kontak, email dan role wajib diisi.' }),
           { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
@@ -93,9 +99,9 @@ serve(async (req: RequestEvent) => {
       }
 
       // Validate role
-      if (!['admin', 'petugas'].includes(role)) {
+      if (!['admin', 'petugas', 'viewer'].includes(role)) {
         return new Response(
-          JSON.stringify({ error: 'Role must be admin or petugas' }),
+          JSON.stringify({ error: 'Role must be admin, petugas or viewer' }),
           { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
@@ -109,56 +115,20 @@ serve(async (req: RequestEvent) => {
           { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
 
-      // Check if user already exists and is active
-      const { data: existingUser } = await supabaseAdmin
-        .from('users')
-        .select('id, email, is_active')
-        .eq('email', normalizedEmail)
-        .maybeSingle();
-
-      if (existingUser && existingUser.is_active) {
-        return new Response(
-          JSON.stringify({ 
-            error: 'User already registered and active. Use User Management to change their role instead.' 
-          }),
-          { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-
-      // Get current user (admin creating invitation)
-      if (!currentUser) {
-        return new Response(
-          JSON.stringify({ error: 'Unauthorized' }),
-          { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-
       // Generate token and hash it
       const plainToken = await generateToken();
       const tokenHash = await hashToken(plainToken);
 
-      // Calculate expiration (24 hours from now)
-      const expiresAt = new Date();
-      expiresAt.setHours(expiresAt.getHours() + 24);
-
-      // Insert invitation
-      const { data: invitation, error: insertError } = await supabaseAdmin
-        .from('user_invitations')
-        .insert({
-          email: normalizedEmail,
-          role,
-          token_hash: tokenHash,
-          expires_at: expiresAt.toISOString(),
-          created_by: currentUser.id,
-        })
-        .select()
-        .single();
+      // The database rechecks admin mode, contact and input in the same transaction.
+      const { data: invitation, error: insertError } = await supabaseClient.rpc('contact_invitation_create_v1', {
+        p_contact: contactId, p_email: normalizedEmail, p_role: role, p_token_hash: tokenHash,
+      });
 
       if (insertError) {
         console.error('Invitation insert failed');
         return new Response(
-          JSON.stringify({ error: 'Failed to create invitation' }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          JSON.stringify({ error: 'Undangan tidak dapat dibuat. Periksa Kontak, email, dan izin admin.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
 
@@ -185,7 +155,7 @@ serve(async (req: RequestEvent) => {
     // VALIDATE INVITATION
     // ============================================
     if (action === 'validateInvitation') {
-      if (!token) {
+      if (!token || !/^[a-f0-9]{64}$/.test(token)) {
         return new Response(
           JSON.stringify({ error: 'Token is required' }),
           { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -210,6 +180,16 @@ serve(async (req: RequestEvent) => {
           }),
           { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
+      }
+
+      if (!invitation.contact_id) {
+        return new Response(JSON.stringify({ valid: false, error: 'Undangan lama belum memiliki Kontak. Minta undangan baru kepada admin.' }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      }
+      const { data: operation } = await supabaseAdmin.from('contact_invitation_operations').select('status').eq('invitation_id', invitation.id).maybeSingle();
+      if (operation?.status === 'completed') {
+        return new Response(JSON.stringify({ valid: true, invitation: { email: invitation.email, role: invitation.role, expires_at: invitation.expires_at } }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
 
       // Check if already used
@@ -265,127 +245,55 @@ serve(async (req: RequestEvent) => {
     // REGISTER USER
     // ============================================
     if (action === 'registerUser') {
-      if (!token || !email || !password) {
-        return new Response(
-          JSON.stringify({ error: 'Token, email, and password are required' }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
+      if (!token || !/^[a-f0-9]{64}$/.test(token) || !email || !password || password.length < 8 || password.length > 72 || !isValidEmail(email)) {
+        return new Response(JSON.stringify({ error: 'Token, email dan password 8–72 karakter wajib diisi.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
-
       const normalizedEmail = normalizeEmail(email);
-
-      // Hash the provided token
       const tokenHash = await hashToken(token);
-
-      // Look up invitation
-      const { data: invitation, error: lookupError } = await supabaseAdmin
-        .from('user_invitations')
-        .select('*')
-        .eq('token_hash', tokenHash)
-        .maybeSingle();
-
-      if (lookupError || !invitation) {
-        return new Response(
-          JSON.stringify({ error: 'Invalid invitation token' }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
+      const binding = await retryBinding(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '', tokenHash, password);
+      const successResponse = async (userId: string) => {
+        // Admin createUser does not send a confirmation message. Failure here
+        // does not roll back the already-completed, idempotent registration.
+        let confirmationSent = false;
+        try { const { error } = await supabaseClient.auth.resend({ type: 'signup', email: normalizedEmail }); confirmationSent = !error; } catch { /* account remains complete; admin can investigate email */ }
+        return new Response(JSON.stringify({ success: true, confirmation_sent: confirmationSent, user: { id: userId, email: normalizedEmail } }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      };
+      const begin = () => supabaseAdmin.rpc('contact_invitation_begin_bound_v1', { p_hash: tokenHash, p_email: normalizedEmail, p_binding: binding });
+      let { data: operation, error: beginError } = await begin();
+      if (beginError || !operation) {
+        return new Response(JSON.stringify({ error: beginError?.message?.includes('REQUEST_MISMATCH') ? 'Gunakan password yang sama seperti percobaan pertama atau hubungi admin.' : 'Undangan tidak dapat digunakan. Periksa masa berlaku atau hubungi admin untuk meninjau akun dan Kontak.' }),
+          { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
-
-      // Verify email matches
-      if (invitation.email !== normalizedEmail) {
-        return new Response(
-          JSON.stringify({ error: 'Email does not match invitation' }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
+      if (operation.status === 'completed') {
+        return await successResponse(operation.user_id);
       }
-
-      // Check if already used
-      if (invitation.used_at) {
-        return new Response(
-          JSON.stringify({ error: 'This invitation has already been used' }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-
-      // Check if revoked
-      if (invitation.revoked_at) {
-        return new Response(
-          JSON.stringify({ error: 'This invitation has been revoked' }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-
-      // Check if expired
-      const now = new Date();
-      const expiresAt = new Date(invitation.expires_at);
-      if (now > expiresAt) {
-        return new Response(
-          JSON.stringify({ error: 'This invitation has expired' }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-
-      // Password validation
-      if (password.length < 8) {
-        return new Response(
-          JSON.stringify({ error: 'Password must be at least 8 characters long' }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-
-      // Create auth user with service role
-      const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
-        email: normalizedEmail,
-        password: password,
-        email_confirm: false, // Require email confirmation
-      });
-
-      if (authError) {
-        console.error('Invited account creation failed');
-        return new Response(
-          JSON.stringify({ error: `Failed to create account: ${authError.message}` }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-
-      // Create user profile
-      const { error: profileError } = await supabaseAdmin
-        .from('users')
-        .insert({
-          id: authData.user.id,
-          email: normalizedEmail,
-          nama_lengkap: normalizedEmail.split('@')[0], // Default name from email
-          role: invitation.role,
-          is_active: true,
+      let userId = operation.user_id as string | null;
+      if (!userId) {
+        const { data: created, error: createError } = await supabaseAdmin.auth.admin.createUser({
+          email: normalizedEmail, password, email_confirm: false,
+          app_metadata: { contact_invitation_operation: operation.operation_id },
         });
-
-      if (profileError) {
-        console.error('Invited profile creation failed');
-        // Rollback: delete auth user
-        await supabaseAdmin.auth.admin.deleteUser(authData.user.id);
-        return new Response(
-          JSON.stringify({ error: 'Failed to create user profile' }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
+        if (!createError && created?.user) userId = created.user.id;
+        else {
+          // A parallel request, or a lost response, may have created our account.
+          // The database accepts only the service-written operation marker, never email alone.
+          const retried = await begin(); operation = retried.data; beginError = retried.error;
+          if (!beginError && operation?.status === 'completed') {
+            return await successResponse(operation.user_id);
+          }
+          userId = operation?.user_id ?? null;
+          if (!userId) return new Response(JSON.stringify({ error: 'Pendaftaran belum selesai. Coba lagi dengan password yang sama; jika tetap gagal hubungi admin.' }),
+            { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+        }
       }
-
-      // Mark invitation as used
-      await supabaseAdmin
-        .from('user_invitations')
-        .update({ used_at: new Date().toISOString() })
-        .eq('id', invitation.id);
-
-      return new Response(
-        JSON.stringify({
-          success: true,
-          message: 'Account created successfully. Please check your email to confirm your account.',
-          user: {
-            id: authData.user.id,
-            email: authData.user.email,
-          },
-        }),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+      const { data: completed, error: finishError } = await supabaseAdmin.rpc('contact_invitation_finish_v1', {
+        p_hash: tokenHash, p_email: normalizedEmail, p_operation: operation.operation_id, p_user: userId,
+      });
+      if (finishError || !completed) return new Response(JSON.stringify({ error: 'Pendaftaran belum selesai. Coba lagi dengan password yang sama; jika tetap gagal hubungi admin.' }),
+        { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      return await successResponse(completed.user_id);
     }
 
     // Unknown action

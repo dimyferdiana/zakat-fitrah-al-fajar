@@ -1,3 +1,4 @@
+import { useRegisterSettingsDraft } from '@/components/settings/SettingsDraftContext';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -17,11 +18,12 @@ const example: Row[] = [
   {label:'Macet',min:'91',max:''},
 ];
 
-export function LoanCollectibilityControls({ isAdmin }: { isAdmin: boolean }) {
+export function LoanCollectibilityControls({ isAdmin, externalActions = false }: { isAdmin: boolean; externalActions?: boolean }) {
   const cache = useQueryClient();
   const [enabled,setEnabled] = useState(false);
   const [rows,setRows] = useState<Row[]>([]);
   const [formError,setFormError] = useState('');
+  const [baseline, setBaseline] = useState<{ enabled: boolean; rows: Row[] }>({ enabled: false, rows: [] });
   const config = useQuery({ queryKey:['loan-collectibility-config'], queryFn: async () => {
     const { data,error } = await client.rpc('loan_collectibility_config'); if (error) throw error;
     return data as CollectibilityConfig;
@@ -34,10 +36,13 @@ export function LoanCollectibilityControls({ isAdmin }: { isAdmin: boolean }) {
     if (enabled && !ranges) throw new Error('Aturan harus ditetapkan sebelum diaktifkan.');
     const { error } = await client.rpc('loan_set_collectibility',{p_enabled:enabled,p_ranges:ranges}); if (error) throw error;
   }, onSuccess: () => { setFormError('');void cache.invalidateQueries({queryKey:['loan-collectibility-config']}); void cache.invalidateQueries({queryKey:['loan-collectibility-status']}); void cache.invalidateQueries({queryKey:['loan-customer-collectibility']}); toast.success('Versi kolektabilitas tersimpan.'); }, onError: error => {const text=error instanceof Error ? error.message : 'Pengaturan kolektabilitas belum dapat disimpan.';setFormError(text);toast.error(text);document.getElementById(rows.length?'loan-collectibility-label-0':'loan-collectibility-add')?.focus();} });
+  const draft = { enabled, rows };
+  function restore(values: typeof baseline) { setEnabled(values.enabled); setRows(values.rows.map(row => ({ ...row }))); setFormError(''); }
   function loadCurrent() {
-    setEnabled(config.data?.enabled ?? false);
-    setRows((config.data?.ranges ?? []).map(row=>({label:row.label,min:String(row.min),max:row.max === null ? '' : String(row.max)})));
+    const values = { enabled: config.data?.enabled ?? false, rows: (config.data?.ranges ?? []).map(row=>({label:row.label,min:String(row.min),max:row.max === null ? '' : String(row.max)})) };
+    restore(values); setBaseline(values);
   }
+  useRegisterSettingsDraft('pinjaman-collectibility', externalActions && isAdmin, JSON.stringify(draft) !== JSON.stringify(baseline), save.isPending, async () => { await save.mutateAsync(); setBaseline(draft); }, () => restore(baseline));
   function change(index:number,field:keyof Row,value:string) { setRows(current=>current.map((row,i)=>i===index?{...row,[field]:value}:row)); }
   return <section className="space-y-3 rounded border p-4"><h2 className="font-semibold">Kolektabilitas internal</h2>
     <p className="text-sm">{config.data?.enabled ? `Aktif, versi ${config.data.version}.` : 'Nonaktif.'} Label hanya acuan program berdasarkan hari keterlambatan, bukan skor kredit atau klasifikasi regulator.</p>
@@ -54,7 +59,7 @@ export function LoanCollectibilityControls({ isAdmin }: { isAdmin: boolean }) {
       <Button id="loan-collectibility-add" variant="outline" disabled={rows.length>=20} onClick={()=>setRows(current=>[...current,{label:'',min:'',max:''}])}>Tambah rentang</Button>
       <label className="flex items-center gap-2"><Checkbox checked={enabled} onCheckedChange={value=>setEnabled(value === true)} /> Aktifkan aturan yang disetujui</label>
       {formError && <p id="loan-collectibility-error" role="alert" className="text-destructive">{formError}</p>}
-      <Button disabled={save.isPending} onClick={()=>save.mutate()}>{save.isPending?'Menyimpan...':'Simpan versi kolektabilitas'}</Button>
+      {!externalActions && <Button disabled={save.isPending} onClick={()=>save.mutate()}>{save.isPending?'Menyimpan...':'Simpan versi kolektabilitas'}</Button>}
     </>}
   </section>;
 }

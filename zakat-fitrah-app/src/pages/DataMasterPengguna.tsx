@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { scrollWithinMain } from '@/lib/scrollWithinMain'
+import { useSearchParams } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -19,62 +21,58 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
-import { Input } from '@/components/ui/input'
+import { InvitationForm } from '@/components/settings/InvitationForm'
+import { AccountOperations } from '@/components/settings/AccountOperations'
+import { AccountReview } from '@/components/settings/AccountReview'
+import { StaffAccountRecovery } from '@/components/settings/StaffAccountRecovery'
 import { Card, CardContent } from '@/components/ui/card'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { LoadingSpinner } from '@/components/common/LoadingSpinner'
 import { useUsersList, useUpdateUser } from '@/hooks/useUsers'
-import { useInvitationsList, useCreateInvitation, useRevokeInvitation, getInvitationStatus } from '@/hooks/useInvitations'
+import { useInvitationsList, useRevokeInvitation, getInvitationStatus } from '@/hooks/useInvitations'
 import { useAuth } from '@/lib/auth'
-
-const inviteSchema = z.object({
-  email: z.string().email('Email tidak valid'),
-  role: z.enum(['admin', 'petugas']),
-})
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
 const editRoleSchema = z.object({
-  role: z.enum(['admin', 'petugas']),
+  role: z.enum(['admin', 'petugas', 'viewer']),
 })
 
-type InviteFormValues = z.infer<typeof inviteSchema>
 type EditRoleFormValues = z.infer<typeof editRoleSchema>
 
 interface UserRow {
   id: string
   email: string
   nama_lengkap: string
-  role: 'admin' | 'petugas'
+  role: 'admin' | 'petugas' | 'viewer'
   is_active: boolean
   created_at: string
   updated_at: string
+  contact_id?: string | null
 }
 
 export function DataMasterPengguna() {
+  const [params] = useSearchParams()
   const { user: currentUser } = useAuth()
+  const [activeSection, setActiveSection] = useState(params.get('tab') === 'account-review' ? 'account-review' : 'users')
+  useEffect(() => {
+    if (params.get('tab') !== 'account-review') return
+    const frame = requestAnimationFrame(() => scrollWithinMain(document.getElementById('users-account-review'), 56))
+    return () => cancelAnimationFrame(frame)
+  }, [params])
   const [inviteOpen, setInviteOpen] = useState(false)
   const [editRoleTarget, setEditRoleTarget] = useState<UserRow | null>(null)
+  const [statusTarget, setStatusTarget] = useState<UserRow | null>(null)
+  const [recoveryTarget, setRecoveryTarget] = useState<UserRow | null>(null)
 
   const { data: users = [], isLoading: isUsersLoading } = useUsersList()
   const { data: invitations = [], isLoading: isInvitationsLoading } = useInvitationsList()
   const updateUser = useUpdateUser()
-  const createInvitation = useCreateInvitation()
   const revokeInvitation = useRevokeInvitation()
-
-  const inviteForm = useForm<InviteFormValues>({
-    resolver: zodResolver(inviteSchema),
-    defaultValues: { email: '', role: 'petugas' },
-  })
 
   const editRoleForm = useForm<EditRoleFormValues>({
     resolver: zodResolver(editRoleSchema),
     defaultValues: { role: 'petugas' },
   })
-
-  const handleInvite = async (values: InviteFormValues) => {
-    await createInvitation.mutateAsync(values)
-    setInviteOpen(false)
-    inviteForm.reset()
-  }
 
   const handleEditRole = async (values: EditRoleFormValues) => {
     if (!editRoleTarget) return
@@ -83,6 +81,7 @@ export function DataMasterPengguna() {
       nama_lengkap: editRoleTarget.nama_lengkap,
       role: values.role,
       is_active: editRoleTarget.is_active,
+      identityManaged: !!editRoleTarget.contact_id,
     })
     setEditRoleTarget(null)
   }
@@ -93,6 +92,7 @@ export function DataMasterPengguna() {
       nama_lengkap: u.nama_lengkap,
       role: u.role,
       is_active: !u.is_active,
+      identityManaged: !!u.contact_id,
     })
   }
 
@@ -123,22 +123,23 @@ export function DataMasterPengguna() {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-xl font-semibold">Pengguna</h2>
-        <Button size="sm" onClick={() => setInviteOpen(true)}>
-          <Plus className="mr-2 h-4 w-4" />
-          Undang Pengguna
-        </Button>
-      </div>
-
-      <Tabs defaultValue="users">
-        <TabsList>
-          <TabsTrigger value="users">Pengguna Aktif</TabsTrigger>
+      <Tabs value={activeSection} onValueChange={value => { setActiveSection(value); scrollWithinMain(document.getElementById(`users-${value}`), 56) }}>
+        <TabsList variant="line" className="sticky top-0 z-10 flex-wrap bg-background">
+          <TabsTrigger value="users">Pengguna</TabsTrigger>
           <TabsTrigger value="invitations">Undangan</TabsTrigger>
+          <TabsTrigger value="account-operations">Operasi Akun</TabsTrigger>
+          <TabsTrigger value="account-review">Pemetaan Akun</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="users" className="mt-4">
+        <section id="users-users" className="mt-6 space-y-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="text-lg font-semibold">Pengguna</h2>
+          <Button size="sm" onClick={() => setInviteOpen(true)}>
+            <Plus className="mr-2 h-4 w-4" />
+            Undang Pengguna
+          </Button>
+        </div>
+
           <Card>
             <CardContent className="p-0">
               {isUsersLoading ? (
@@ -185,13 +186,15 @@ export function DataMasterPengguna() {
                                 <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => openEditRole(u)}>
                                   Edit Role
                                 </Button>
+                                <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={isSelf || !u.is_active} onClick={()=>setRecoveryTarget(u)}>Pemulihan</Button>
                                 <Button
                                   variant="ghost"
                                   size="icon"
                                   className="h-7 w-7"
                                   disabled={isSelf || updateUser.isPending}
+                                  aria-label={u.is_active ? 'Nonaktifkan akun' : 'Aktifkan akun'}
                                   title={isSelf ? 'Tidak dapat menonaktifkan akun sendiri.' : undefined}
-                                  onClick={() => handleToggleActive(u)}
+                                  onClick={() => setStatusTarget(u)}
                                 >
                                   {u.is_active
                                     ? <UserX className="h-3.5 w-3.5 text-destructive" />
@@ -208,9 +211,10 @@ export function DataMasterPengguna() {
               )}
             </CardContent>
           </Card>
-        </TabsContent>
+        </section>
 
-        <TabsContent value="invitations" className="mt-4">
+        <section id="users-invitations" className="mt-8 space-y-4">
+          <h2 className="text-lg font-semibold">Undangan</h2>
           <Card>
             <CardContent className="p-0">
               {isInvitationsLoading ? (
@@ -220,6 +224,7 @@ export function DataMasterPengguna() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Email</TableHead>
+                      <TableHead>Kontak</TableHead>
                       <TableHead>Role</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead className="hidden sm:table-cell">Dikirim</TableHead>
@@ -229,7 +234,7 @@ export function DataMasterPengguna() {
                   <TableBody>
                     {!(invitations ?? []).length ? (
                       <TableRow>
-                        <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
+                        <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
                           Belum ada undangan.
                         </TableCell>
                       </TableRow>
@@ -239,6 +244,7 @@ export function DataMasterPengguna() {
                         return (
                           <TableRow key={inv.id}>
                             <TableCell className="font-medium text-sm">{inv.email}</TableCell>
+                            <TableCell className="text-xs break-all">{inv.contact_id || 'Belum tercatat (undangan lama)'}</TableCell>
                             <TableCell>
                               <Badge variant={inv.role === 'admin' ? 'default' : 'secondary'} className="text-xs capitalize">
                                 {inv.role as string}
@@ -277,49 +283,21 @@ export function DataMasterPengguna() {
               )}
             </CardContent>
           </Card>
-        </TabsContent>
+        </section>
+        <section id="users-account-operations" className="mt-8 space-y-4">
+          <h2 className="text-lg font-semibold">Operasi Akun</h2>
+          <AccountOperations />
+        </section>
+        <section id="users-account-review" className="mt-8 space-y-4">
+          <h2 className="text-lg font-semibold">Pemetaan Akun</h2>
+          <AccountReview initialUserId={params.get('account')} />
+        </section>
       </Tabs>
 
-      {/* Invite Dialog */}
-      <Dialog open={inviteOpen} onOpenChange={(open) => { setInviteOpen(open); if (!open) inviteForm.reset() }}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Undang Pengguna</DialogTitle>
-          </DialogHeader>
-          <Form {...inviteForm}>
-            <form onSubmit={inviteForm.handleSubmit(handleInvite)} className="space-y-4 mt-2">
-              <FormField control={inviteForm.control} name="email" render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Email <span className="text-destructive">*</span></FormLabel>
-                  <FormControl><Input type="email" {...field} placeholder="email@example.com" /></FormControl>
-                  <FormMessage />
-                </FormItem>
-              )} />
-              <FormField control={inviteForm.control} name="role" render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Role</FormLabel>
-                  <FormControl>
-                    <Select value={field.value} onValueChange={field.onChange}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="admin">Admin</SelectItem>
-                        <SelectItem value="petugas">Petugas</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )} />
-              <DialogFooter className="pt-2">
-                <Button type="button" variant="outline" onClick={() => setInviteOpen(false)} disabled={createInvitation.isPending}>Batal</Button>
-                <Button type="submit" disabled={createInvitation.isPending}>
-                  {createInvitation.isPending ? 'Mengirim...' : 'Kirim Undangan'}
-                </Button>
-              </DialogFooter>
-            </form>
-          </Form>
-        </DialogContent>
-      </Dialog>
+      {inviteOpen && <InvitationForm open onClose={() => setInviteOpen(false)} />}
+      {recoveryTarget && <StaffAccountRecovery userId={recoveryTarget.id} onClose={()=>setRecoveryTarget(null)} />}
+
+      <AlertDialog open={!!statusTarget} onOpenChange={open=>{if(!open)setStatusTarget(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{statusTarget?.is_active?'Nonaktifkan akun':'Aktifkan akun'}</AlertDialogTitle><AlertDialogDescription>{statusTarget?.is_active ? 'Sesi akun akan dicabut dan akses pengurus maupun nasabah pada akun ini berhenti. Status Kontak, keikutsertaan program dan riwayat tidak berubah.' : 'Akun dapat masuk kembali sesuai role dan status programnya. Kontak dan program tidak diaktifkan otomatis.'}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Batal</AlertDialogCancel><AlertDialogAction onClick={()=>{if(statusTarget)void handleToggleActive(statusTarget);setStatusTarget(null)}}>Konfirmasi</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
 
       {/* Edit Role Dialog */}
       <Dialog open={!!editRoleTarget} onOpenChange={(open) => { if (!open) setEditRoleTarget(null) }}>
@@ -338,6 +316,7 @@ export function DataMasterPengguna() {
                       <SelectContent>
                         <SelectItem value="admin">Admin</SelectItem>
                         <SelectItem value="petugas">Petugas</SelectItem>
+                        <SelectItem value="viewer">Viewer</SelectItem>
                       </SelectContent>
                     </Select>
                   </FormControl>

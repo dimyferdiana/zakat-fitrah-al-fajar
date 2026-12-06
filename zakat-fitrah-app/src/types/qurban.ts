@@ -38,6 +38,9 @@ export interface QurbanEvent {
   id: string
   nama: string
   tanggal: string
+  kupon_sapi_per_bagian: number
+  kupon_kambing: number
+  kupon_mustahik: number
   catatan: string | null
   created_by: string | null
   created_at: string
@@ -68,6 +71,11 @@ export interface QurbanShare {
   nominal: number
   status_pembayaran: 'belum_bayar' | 'lunas'
   catatan: string | null
+  payment_note?: string | null
+  contact_id?: string | null
+  identitas_snapshot?: { nama?: string; alamat?: string | null; telepon?: string | null; contact_id?: string } | null
+  context_snapshot?: { registrant?: { id: string; nama: string } | null; payer?: { id: string; nama: string } | null; representative?: { id: string; nama: string } | null } | null
+  legacy_source_context?: { source_name?: string; registration_name?: string; participant_id?: string; registration_id?: string } | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -97,6 +105,9 @@ export interface QurbanCoupon {
   event_id: string
   recipient_type: QurbanCouponRecipientType
   recipient_id: string
+  contact_id?: string | null
+  recipient_name_snapshot?: string | null
+  document_identity?: { id: string; identity_name: string | null; identity_version: number | null; identity_action: string; verified: boolean; fingerprint: string }
   qurban_share_id: string | null
   coupon_number: string
   token: string
@@ -140,6 +151,11 @@ export interface QurbanShareFlat {
   nominal: number
   status_pembayaran: 'belum_bayar' | 'lunas'
   catatan: string | null
+  payment_note?: string | null
+  contact_id?: string | null
+  identitas_snapshot?: QurbanShare['identitas_snapshot']
+  context_snapshot?: QurbanShare['context_snapshot']
+  legacy_source_context?: QurbanShare['legacy_source_context']
   created_at: string
   muzakki_id: string
   muzakki_nama: string
@@ -165,6 +181,10 @@ export interface QurbanDashboardStats {
   totalSapi: number
   totalKambing: number
   totalPeserta: number
+  uniqueParticipants: number
+  unmappedShares: number
+  legacyRegistrationsPending: number | null
+  legacyParticipantsPending: number | null
   totalNominal: number
   lunasCount: number
   lunasNominal: number
@@ -187,6 +207,8 @@ export interface QurbanEventStats {
   sapiCount: number
   kambingCount: number
   pesertaCount: number
+  uniqueParticipants: number
+  unmappedShares: number
   lunasNominal: number
   belumBayarNominal: number
   couponsIssued: number

@@ -1,0 +1,33 @@
+BEGIN;
+DO $$
+DECLARE admin uuid:='00000000-0000-4000-8000-000000000201'; person uuid:='00000000-0000-4000-8000-000000000202'; staff uuid:=gen_random_uuid(); viewer uuid:=gen_random_uuid(); oldc uuid:=gen_random_uuid(); newc uuid:=gen_random_uuid(); occupied uuid:=gen_random_uuid(); link uuid; req uuid:=gen_random_uuid(); preview jsonb; result jsonb; profile jsonb;
+BEGIN
+ INSERT INTO auth.users(id,email) VALUES(staff,staff::text||'@example.test'),(viewer,viewer::text||'@example.test');
+ INSERT INTO auth.sessions(id,user_id) VALUES(admin,admin) ON CONFLICT DO NOTHING;
+ INSERT INTO auth.sessions(id,user_id) VALUES(staff,staff),(viewer,viewer);
+ INSERT INTO public.users(id,email,nama_lengkap,role,is_active) VALUES(staff,staff::text||'@example.test','Sebelum','petugas',true),(viewer,viewer::text||'@example.test','Viewer','viewer',true);
+ INSERT INTO public.contacts(id,full_name,address) VALUES(oldc,'Akun Lama','Alamat lama'),(newc,'Akun Benar','Alamat benar'),(occupied,'Akun Terpakai','Alamat lain');
+ PERFORM set_config('request.jwt.claim.sub',admin::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',admin::text,'session_id',admin::text)::text,true);
+ INSERT INTO public.contact_account_links(auth_user_id,contact_id,created_by,reason) VALUES(staff,oldc,admin,'Tautan lama') RETURNING id INTO link;
+ INSERT INTO public.contact_account_links(auth_user_id,contact_id,created_by,reason) VALUES(viewer,occupied,admin,'Tautan lain');
+ profile:=public.contact_profile_zakat_v1(person,1,20);
+ IF (profile->>'total')::integer<3 OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(profile->'transactions') x WHERE x->>'kind'='pembayaran' AND (x->>'legacy_identity')::boolean) THEN RAISE EXCEPTION 'riwayat lintas periode atau penanda lama hilang: %',profile; END IF;
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(profile->'programs') x WHERE x->>'kind'='mustahik' AND x->>'mapping'='linked') THEN RAISE EXCEPTION 'program mustahik tidak terlihat'; END IF;
+ preview:=public.contact_account_correction_preview_v1(staff,newc);
+ IF preview->'old_contact'->>'id'<>oldc::text OR preview->'new_contact'->>'id'<>newc::text OR preview->>'version' IS NULL THEN RAISE EXCEPTION 'pratinjau salah'; END IF;
+ result:=public.contact_account_correction_preview_v1(staff,occupied);
+ IF NOT (result->>'target_reserved')::boolean THEN RAISE EXCEPTION 'konflik akun tujuan tidak terdeteksi'; END IF;
+ BEGIN PERFORM public.contact_account_correct_v1(gen_random_uuid(),staff,occupied,result->>'version','uji konflik'); RAISE EXCEPTION 'kontak yang dipakai akun lain diterima'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'ACCOUNT_OR_CONTACT_ALREADY_LINKED' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.contact_account_correct_v1(gen_random_uuid(),staff,newc,'salah','uji'); RAISE EXCEPTION 'pratinjau usang diterima'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SOURCE_CHANGED' THEN RAISE; END IF; END;
+ result:=public.contact_account_correct_v1(req,staff,newc,preview->>'version','Koreksi identitas');
+ IF public.contact_account_correct_v1(req,staff,newc,preview->>'version','Koreksi identitas')<>result THEN RAISE EXCEPTION 'retry koreksi berbeda'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.contact_account_links WHERE id=link AND NOT active AND ended_reason='Koreksi identitas') OR NOT EXISTS(SELECT 1 FROM public.contact_account_links WHERE auth_user_id=staff AND contact_id=newc AND active) OR NOT EXISTS(SELECT 1 FROM public.users WHERE id=staff AND nama_lengkap='Akun Benar' AND address='Alamat benar') THEN RAISE EXCEPTION 'koreksi tidak konsisten'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.contact_audit WHERE action='account_link_corrected' AND contact_id=oldc AND reason='Koreksi identitas') OR NOT EXISTS(SELECT 1 FROM public.contact_audit WHERE action='account_link_corrected' AND contact_id=newc) THEN RAISE EXCEPTION 'audit koreksi tidak lengkap'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.pembayaran_zakat WHERE id='00000000-0000-4000-8000-000000000204' AND muzakki_id=person AND jumlah_uang_rp=100000) THEN RAISE EXCEPTION 'transaksi berubah'; END IF;
+ PERFORM set_config('request.jwt.claim.sub',staff::text,true);PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',staff::text,'session_id',staff::text)::text,true);
+ BEGIN PERFORM public.contact_account_correction_preview_v1(staff,oldc); RAISE EXCEPTION 'petugas dapat koreksi akun'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM set_config('request.jwt.claim.sub',viewer::text,true);PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',viewer::text,'session_id',viewer::text)::text,true);
+ BEGIN PERFORM public.contact_profile_zakat_v1(person); RAISE EXCEPTION 'viewer dapat membaca riwayat kontak'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+ROLLBACK;

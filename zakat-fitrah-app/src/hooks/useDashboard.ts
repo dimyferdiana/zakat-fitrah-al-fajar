@@ -64,11 +64,14 @@ interface DistribusiData {
   jumlah_uang_rp: number | null;
 }
 
-export function useDashboardStats(tahunZakatId?: string) {
+export interface DashboardDateRange { startDate: string; endDate: string; label: string }
+
+export function useDashboardStats(tahunZakatId?: string, range?: DashboardDateRange) {
   return useQuery({
-    queryKey: ['dashboard-stats', tahunZakatId],
+    queryKey: ['dashboard-stats', tahunZakatId, range?.startDate, range?.endDate],
     queryFn: async (): Promise<DashboardStats> => {
       if (OFFLINE_MODE) {
+        if (range) throw new Error('Filter periode belum tersedia dalam mode offline.');
         return OFFLINE_STATS_2026;
       }
 
@@ -88,20 +91,22 @@ export function useDashboardStats(tahunZakatId?: string) {
       }
 
       // Total pemasukan beras (from old pembayaran_zakat table)
-      const { data: pemasukanBeras } = await supabase
+      const { data: pemasukanBeras, error: pemasukanBerasError } = await supabase
         .from('pembayaran_zakat')
         .select('jumlah_beras_kg')
         .eq('tahun_zakat_id', activeTahunId)
-        .eq('jenis_zakat', 'beras');
+        .eq('jenis_zakat', 'beras').gte('tanggal_bayar', range?.startDate ?? '0001-01-01').lte('tanggal_bayar', range?.endDate ?? '9999-12-31');
+      if (pemasukanBerasError) throw pemasukanBerasError;
 
       const zakatFitrahBerasFromPembayaran = (pemasukanBeras as PembayaranData[] | null)?.reduce((sum, p) => sum + (Number(p.jumlah_beras_kg) || 0), 0) || 0;
 
       // Total pemasukan uang (from old pembayaran_zakat table)
-      const { data: pemasukanUang } = await supabase
+      const { data: pemasukanUang, error: pemasukanUangError } = await supabase
         .from('pembayaran_zakat')
         .select('jumlah_uang_rp')
         .eq('tahun_zakat_id', activeTahunId)
-        .eq('jenis_zakat', 'uang');
+        .eq('jenis_zakat', 'uang').gte('tanggal_bayar', range?.startDate ?? '0001-01-01').lte('tanggal_bayar', range?.endDate ?? '9999-12-31');
+      if (pemasukanUangError) throw pemasukanUangError;
 
       const zakatFitrahUangFromPembayaran = (pemasukanUang as PembayaranData[] | null)?.reduce((sum, p) => sum + (Number(p.jumlah_uang_rp) || 0), 0) || 0;
 
@@ -109,7 +114,7 @@ export function useDashboardStats(tahunZakatId?: string) {
       const { count: totalMuzakki } = await supabase
         .from('pembayaran_zakat')
         .select('muzakki_id', { count: 'exact', head: true })
-        .eq('tahun_zakat_id', activeTahunId);
+        .eq('tahun_zakat_id', activeTahunId).gte('tanggal_bayar', range?.startDate ?? '0001-01-01').lte('tanggal_bayar', range?.endDate ?? '9999-12-31');
 
       // Total mustahik aktif
       const { count: totalMustahikAktif } = await supabase
@@ -124,30 +129,33 @@ export function useDashboardStats(tahunZakatId?: string) {
         .eq('is_active', false);
 
       // Total distribusi beras
-      const { data: distribusiBeras } = await supabase
+      const { data: distribusiBeras, error: distribusiBerasError } = await supabase
         .from('distribusi_zakat')
         .select('jumlah_beras_kg')
         .eq('tahun_zakat_id', activeTahunId)
         .eq('jenis_distribusi', 'beras')
-        .eq('status', 'selesai');
+        .eq('status', 'selesai').gte('tanggal_distribusi', range?.startDate ?? '0001-01-01').lte('tanggal_distribusi', range?.endDate ?? '9999-12-31');
+      if (distribusiBerasError) throw distribusiBerasError;
 
       const totalDistribusiBerasKg = (distribusiBeras as DistribusiData[] | null)?.reduce((sum, d) => sum + (Number(d.jumlah_beras_kg) || 0), 0) || 0;
 
       // Total distribusi uang
-      const { data: distribusiUang } = await supabase
+      const { data: distribusiUang, error: distribusiUangError } = await supabase
         .from('distribusi_zakat')
         .select('jumlah_uang_rp')
         .eq('tahun_zakat_id', activeTahunId)
         .eq('jenis_distribusi', 'uang')
-        .eq('status', 'selesai');
+        .eq('status', 'selesai').gte('tanggal_distribusi', range?.startDate ?? '0001-01-01').lte('tanggal_distribusi', range?.endDate ?? '9999-12-31');
+      if (distribusiUangError) throw distribusiUangError;
 
       const totalDistribusiUangRp = (distribusiUang as DistribusiData[] | null)?.reduce((sum, d) => sum + (Number(d.jumlah_uang_rp) || 0), 0) || 0;
 
       // Phase 2: Get pemasukan_uang breakdown (non-zakat categories)
-      const { data: pemasukanUangData } = await supabase
+      const { data: pemasukanUangData, error: uangDataError } = await supabase
         .from('pemasukan_uang')
         .select('kategori, jumlah_uang_rp')
-        .eq('tahun_zakat_id', activeTahunId);
+        .eq('tahun_zakat_id', activeTahunId).gte('tanggal', range?.startDate ?? '0001-01-01').lte('tanggal', range?.endDate ?? '9999-12-31');
+      if (uangDataError) throw uangDataError;
 
       const fidyahUangRp = (pemasukanUangData || [])
         .filter((p) => p.kategori === 'fidyah_uang')
@@ -167,10 +175,11 @@ export function useDashboardStats(tahunZakatId?: string) {
         .reduce((sum, p) => sum + (Number(p.jumlah_uang_rp) || 0), 0);
 
       // Phase 2.2: Get pemasukan_beras (infak/sedekah beras)
-      const { data: pemasukanBerasData } = await supabase
+      const { data: pemasukanBerasData, error: berasDataError } = await supabase
         .from('pemasukan_beras')
         .select('kategori, jumlah_beras_kg')
-        .eq('tahun_zakat_id', activeTahunId);
+        .eq('tahun_zakat_id', activeTahunId).gte('tanggal', range?.startDate ?? '0001-01-01').lte('tanggal', range?.endDate ?? '9999-12-31');
+      if (berasDataError) throw berasDataError;
 
       const infakSedekahBerasKg = (pemasukanBerasData || [])
         .filter((p) => p.kategori === 'infak_sedekah_beras')
@@ -195,11 +204,12 @@ export function useDashboardStats(tahunZakatId?: string) {
         infakSedekahBerasKg;
 
       // Phase 2: Get rekonsiliasi adjustments
-      const { data: rekonsiliasiData } = await supabase
+      const { data: rekonsiliasiData, error: rekonsiliasiError } = await supabase
         .from('rekonsiliasi')
         .select('jumlah_uang_rp')
         .eq('tahun_zakat_id', activeTahunId)
-        .eq('jenis', 'uang');
+        .eq('jenis', 'uang').gte('tanggal', range?.startDate ?? '0001-01-01').lte('tanggal', range?.endDate ?? '9999-12-31');
+      if (rekonsiliasiError) throw rekonsiliasiError;
 
       const rekonsiliasiUangRp = (rekonsiliasiData || [])
         .reduce((sum, r) => sum + (Number(r.jumlah_uang_rp) || 0), 0);
@@ -306,11 +316,12 @@ interface MonthlyPemasukan {
   maalUangRp: number;
 }
 
-export function useMonthlyPemasukan(tahunZakatId?: string) {
+export function useMonthlyPemasukan(tahunZakatId?: string, range?: DashboardDateRange) {
   return useQuery({
-    queryKey: ['monthly-pemasukan', tahunZakatId],
+    queryKey: ['monthly-pemasukan', tahunZakatId, range?.startDate, range?.endDate],
     queryFn: async (): Promise<MonthlyPemasukan[]> => {
       if (OFFLINE_MODE) {
+        if (range) throw new Error('Filter periode belum tersedia dalam mode offline.');
         return OFFLINE_MONTHLY_2026;
       }
 
@@ -334,7 +345,7 @@ export function useMonthlyPemasukan(tahunZakatId?: string) {
         .from('pembayaran_zakat')
         .select('tanggal_bayar, jenis_zakat, jumlah_beras_kg, jumlah_uang_rp')
         .eq('tahun_zakat_id', activeTahunId)
-        .order('tanggal_bayar');
+        .gte('tanggal_bayar', range?.startDate ?? '0001-01-01').lte('tanggal_bayar', range?.endDate ?? '9999-12-31').order('tanggal_bayar');
 
       if (zakatError) throw zakatError;
 
@@ -343,7 +354,7 @@ export function useMonthlyPemasukan(tahunZakatId?: string) {
         .from('pemasukan_uang')
         .select('tanggal, kategori, jumlah_uang_rp')
         .eq('tahun_zakat_id', activeTahunId)
-        .order('tanggal');
+        .gte('tanggal', range?.startDate ?? '0001-01-01').lte('tanggal', range?.endDate ?? '9999-12-31').order('tanggal');
 
       if (uangError) throw uangError;
 
@@ -352,7 +363,7 @@ export function useMonthlyPemasukan(tahunZakatId?: string) {
         .from('pemasukan_beras')
         .select('tanggal, kategori, jumlah_beras_kg')
         .eq('tahun_zakat_id', activeTahunId)
-        .order('tanggal');
+        .gte('tanggal', range?.startDate ?? '0001-01-01').lte('tanggal', range?.endDate ?? '9999-12-31').order('tanggal');
 
       if (berasError) throw berasError;
 
@@ -369,7 +380,7 @@ export function useMonthlyPemasukan(tahunZakatId?: string) {
 
       // Process zakat fitrah
       (zakatData as PembayaranData[] | null)?.forEach((item) => {
-        const month = new Date(item.tanggal_bayar).toLocaleString('id-ID', { month: 'short' });
+        const month = item.tanggal_bayar.slice(0, 7);
         
         if (!monthlyData[month]) {
           monthlyData[month] = {
@@ -392,7 +403,7 @@ export function useMonthlyPemasukan(tahunZakatId?: string) {
 
       // Process pemasukan_uang
       (uangData || []).forEach((item) => {
-        const month = new Date(item.tanggal).toLocaleString('id-ID', { month: 'short' });
+        const month = item.tanggal.slice(0, 7);
         
         if (!monthlyData[month]) {
           monthlyData[month] = {
@@ -407,7 +418,9 @@ export function useMonthlyPemasukan(tahunZakatId?: string) {
         }
 
         const amount = Number(item.jumlah_uang_rp) || 0;
-        if (item.kategori === 'fidyah_uang') {
+        if (item.kategori === 'zakat_fitrah_uang') {
+          monthlyData[month].zakatUangRp += amount;
+        } else if (item.kategori === 'fidyah_uang') {
           monthlyData[month].fidyahUangRp += amount;
         } else if (item.kategori === 'infak_sedekah_uang') {
           monthlyData[month].sedekahUangRp += amount;
@@ -418,7 +431,7 @@ export function useMonthlyPemasukan(tahunZakatId?: string) {
 
       // Process pemasukan_beras
       (berasData || []).forEach((item) => {
-        const month = new Date(item.tanggal).toLocaleString('id-ID', { month: 'short' });
+        const month = item.tanggal.slice(0, 7);
         
         if (!monthlyData[month]) {
           monthlyData[month] = {
@@ -433,15 +446,17 @@ export function useMonthlyPemasukan(tahunZakatId?: string) {
         }
 
         const amount = Number(item.jumlah_beras_kg) || 0;
-        if (item.kategori === 'fidyah_beras') {
+        if (item.kategori === 'zakat_fitrah_beras') {
+          monthlyData[month].zakatBerasKg += amount;
+        } else if (item.kategori === 'fidyah_beras') {
           monthlyData[month].fidyahBerasKg += amount;
         } else if (item.kategori === 'infak_sedekah_beras') {
           monthlyData[month].sedekahBerasKg += amount;
         }
       });
 
-      return Object.entries(monthlyData).map(([month, values]) => ({
-        month,
+      return Object.entries(monthlyData).sort(([a], [b]) => a.localeCompare(b)).map(([month, values]) => ({
+        month: new Date(`${month}-01T12:00:00`).toLocaleString('id-ID', { month: 'short', year: 'numeric' }),
         ...values,
       }));
     },

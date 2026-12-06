@@ -1,3 +1,4 @@
+import { useRegisterSettingsDraft } from '@/components/settings/SettingsDraftContext';
 import { useEffect } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -47,7 +48,8 @@ interface TahunZakatOption {
 
 interface HakAmilConfigFormProps {
   tahunOptions: TahunZakatOption[];
-  onSubmit: (values: HakAmilConfigFormValues) => void;
+  onSubmit: (values: HakAmilConfigFormValues) => void | Promise<void>;
+  externalActions?: boolean;
   isSubmitting?: boolean;
   initialValues?: Partial<HakAmilConfigFormValues>;
   submitLabel?: string;
@@ -76,6 +78,7 @@ export function HakAmilConfigForm({
   isSubmitting = false,
   initialValues,
   submitLabel = 'Simpan Konfigurasi',
+  externalActions = false,
 }: HakAmilConfigFormProps) {
   const form = useForm<HakAmilConfigFormValues>({
     resolver: zodResolver(hakAmilConfigSchema),
@@ -94,6 +97,9 @@ export function HakAmilConfigForm({
     });
   }, [form, initialValues]);
 
+  const saveValues = async (values: HakAmilConfigFormValues) => { await onSubmit(values); form.reset(values); };
+  useRegisterSettingsDraft('zakat-hak-amil', externalActions, form.formState.isDirty, isSubmitting, () => form.handleSubmit(saveValues)(), () => form.reset());
+
   const basisMode = useWatch({
     control: form.control,
     name: 'basis_mode',
@@ -109,7 +115,7 @@ export function HakAmilConfigForm({
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
+      <form onSubmit={form.handleSubmit(saveValues)} className="space-y-5">
         <FormField
           control={form.control}
           name="tahun_zakat_id"
@@ -171,7 +177,7 @@ export function HakAmilConfigForm({
                 <FormLabel>Zakat Fitrah (%)</FormLabel>
                 <FormControl>
                   <Input
-                    type="number"
+                    selectZeroOnFocus type="number"
                     step="0.1"
                     min={0}
                     max={100}
@@ -194,7 +200,7 @@ export function HakAmilConfigForm({
                 <FormLabel>Zakat Maal (%)</FormLabel>
                 <FormControl>
                   <Input
-                    type="number"
+                    selectZeroOnFocus type="number"
                     step="0.1"
                     min={0}
                     max={100}
@@ -217,7 +223,7 @@ export function HakAmilConfigForm({
                 <FormLabel>Infak (%)</FormLabel>
                 <FormControl>
                   <Input
-                    type="number"
+                    selectZeroOnFocus type="number"
                     step="0.1"
                     min={0}
                     max={100}
@@ -240,7 +246,7 @@ export function HakAmilConfigForm({
                 <FormLabel>Fidyah (%)</FormLabel>
                 <FormControl>
                   <Input
-                    type="number"
+                    selectZeroOnFocus type="number"
                     step="0.1"
                     min={0}
                     max={100}
@@ -263,7 +269,7 @@ export function HakAmilConfigForm({
                 <FormLabel>Beras (%)</FormLabel>
                 <FormControl>
                   <Input
-                    type="number"
+                    selectZeroOnFocus type="number"
                     step="0.1"
                     min={0}
                     max={100}
@@ -279,11 +285,11 @@ export function HakAmilConfigForm({
           />
         </div>
 
-        <div className="flex items-center justify-end gap-2">
+        {!externalActions && <div className="flex items-center justify-end gap-2">
           <Button type="submit" disabled={isSubmitting}>
             {isSubmitting ? 'Menyimpan...' : submitLabel}
           </Button>
-        </div>
+        </div>}
       </form>
     </Form>
   );

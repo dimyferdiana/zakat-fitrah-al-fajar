@@ -1,13 +1,11 @@
-import { useState, type ComponentProps } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '@/lib/auth';
+import { useEffect, useState, type ComponentProps } from 'react';
+import { createPortal } from 'react-dom';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useTransactionTags } from '@/hooks/useTransactionTags';
 import { Button } from '@/components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,27 +17,33 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Plus, Package, DollarSign, AlertCircle } from 'lucide-react';
+import { Filter, X, AlertCircle } from 'lucide-react';
 import { DistribusiTable } from '@/components/distribusi/DistribusiTable';
-import { DistribusiForm } from '@/components/distribusi/DistribusiForm';
 import { BuktiTerima } from '@/components/distribusi/BuktiTerima';
 import {
   type Distribusi as DistribusiRecord,
   useDistribusiList,
   useStokCheck,
-  useCreateDistribusi,
   useUpdateDistribusiStatus,
   useDeleteDistribusi,
 } from '@/hooks/useDistribusi';
 import { useTahunZakatList } from '@/hooks/useDashboard';
 
 export default function Distribusi() {
-  const [selectedTahun, setSelectedTahun] = useState<string>('');
-  const [jenisFilter, setJenisFilter] = useState<'semua' | 'beras' | 'uang'>('semua');
-  const [statusFilter, setStatusFilter] = useState<'semua' | 'pending' | 'selesai'>('semua');
-  const [selectedTagId, setSelectedTagId] = useState<string | undefined>(undefined);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [formOpen, setFormOpen] = useState(false);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { hasRole } = useAuth();
+  const restored = location.state?.distribusiContext as { tahun: string; jenis: string[]; status: string[]; tags: string[]; page: number } | undefined;
+  const [targets, setTargets] = useState<{action: HTMLElement; search: HTMLElement; filter: HTMLElement} | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draft, setDraft] = useState<{ tahun: string; jenis: string[]; status: string[]; tag: string[] }>({ tahun: '', jenis: [], status: [], tag: [] });
+  useEffect(() => { const action = document.getElementById('muzakki-toolbar-action'); const search = document.getElementById('muzakki-toolbar-search'); const filter = document.getElementById('muzakki-toolbar-filter'); if (action && search && filter) setTargets({ action, search, filter }); }, []);
+  const { data: tags = [] } = useTransactionTags();
+  const [selectedTahun, setSelectedTahun] = useState<string>(restored?.tahun ?? '');
+  const [jenisFilter, setJenisFilter] = useState<string[]>(restored?.jenis ?? []);
+  const [statusFilter, setStatusFilter] = useState<string[]>(restored?.status ?? []);
+  const [selectedTags, setSelectedTags] = useState<string[]>(restored?.tags ?? []);
+  const [currentPage, setCurrentPage] = useState(restored?.page ?? 1);
   const [printData, setPrintData] = useState<ComponentProps<typeof BuktiTerima>['distribusi']>(null);
   const [selesaiId, setSelesaiId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -56,39 +60,20 @@ export default function Distribusi() {
 
   const { data: distribusiData, isLoading: loadingDistribusi } = useDistribusiList({
     tahun_zakat_id: selectedTahun,
-    jenis_distribusi: jenisFilter === 'semua' ? undefined : jenisFilter,
-    status: statusFilter === 'semua' ? undefined : statusFilter,
-    tagId: selectedTagId,
+    jenisFilters: jenisFilter, statusFilters: statusFilter, tagIds: selectedTags,
     page: currentPage,
     limit: 20,
   });
 
-  const { data: stokData, isLoading: loadingStok } = useStokCheck(selectedTahun);
+  const { data: stokData, isLoading: loadingStok, isError: stokError, refetch: retryStok } = useStokCheck(selectedTahun);
 
   // Mutations
-  const createMutation = useCreateDistribusi();
   const updateStatusMutation = useUpdateDistribusiStatus();
   const deleteMutation = useDeleteDistribusi();
 
   // Handlers
   const handleOpenForm = () => {
-    setFormOpen(true);
-  };
-
-  const handleCloseForm = () => {
-    setFormOpen(false);
-  };
-
-  const handleSubmit = async (data: Parameters<ComponentProps<typeof DistribusiForm>['onSubmit']>[0]) => {
-    await createMutation.mutateAsync({
-      mustahik_id: data.mustahik_id,
-      tahun_zakat_id: selectedTahun,
-      jenis_distribusi: data.jenis_distribusi,
-      jumlah: data.jumlah,
-      tanggal_distribusi: data.tanggal_distribusi.toISOString(),
-      tag_id: data.tag_id ?? null,
-    });
-    handleCloseForm();
+    navigate('/distribusi/baru', { state: { tahunZakatId: selectedTahun, distribusiContext: { tahun: selectedTahun, jenis: jenisFilter, status: statusFilter, tags: selectedTags, page: currentPage } } });
   };
 
   const handlePrint = (distribusi: DistribusiRecord) => {
@@ -107,18 +92,6 @@ export default function Distribusi() {
     setDeleteId(null);
   };
 
-  const formatCurrency = (value: number) => {
-    return new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR',
-      minimumFractionDigits: 0,
-    }).format(value);
-  };
-
-  const formatNumber = (value: number) => {
-    return value.toFixed(2);
-  };
-
   const stok = stokData || {
     total_pemasukan_beras: 0,
     total_pemasukan_uang: 0,
@@ -130,114 +103,17 @@ export default function Distribusi() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Distribusi Zakat</h1>
-          <p className="text-muted-foreground">
-            Kelola distribusi zakat kepada mustahik
-          </p>
-        </div>
-        <Button onClick={handleOpenForm} disabled={!selectedTahun}>
-          <Plus className="mr-2 h-4 w-4" />
-          Tambah Distribusi
-        </Button>
-      </div>
-
-      {/* Tahun Zakat Selection */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Filter Tahun Zakat</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Select
-            value={selectedTahun}
-            onValueChange={(value) => {
-              setSelectedTahun(value);
-              setCurrentPage(1);
-            }}
-            disabled={loadingTahunZakat}
-          >
-            <SelectTrigger className="w-[300px]">
-              <SelectValue placeholder="Pilih tahun zakat" />
-            </SelectTrigger>
-            <SelectContent>
-              {tahunZakatList.map((tahun) => (
-                <SelectItem key={tahun.id} value={tahun.id}>
-                  {tahun.tahun_hijriah} ({tahun.tahun_masehi})
-                  {tahun.is_active && ' - Aktif'}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </CardContent>
-      </Card>
+      {targets && createPortal(<Button onClick={handleOpenForm} disabled={!selectedTahun}>Baru</Button>, targets.action)}
+      {targets && createPortal(<div className="flex min-h-9 min-w-0 items-center gap-1 overflow-x-auto rounded-md border border-input bg-background pl-9 pr-10" aria-label="Filter distribusi yang diterapkan"><span className="shrink-0 rounded bg-secondary px-2 py-1 text-xs font-medium">{tahunZakatList.find(t => t.id === selectedTahun)?.tahun_hijriah ?? 'Pilih tahun'}</span>{jenisFilter.map(value => <span key={value} className="flex shrink-0 items-center gap-1 rounded bg-secondary px-2 py-1 text-xs">{value === 'beras' ? 'Beras' : 'Uang'}<button type="button" aria-label={`Hapus filter ${value}`} onClick={() => { setJenisFilter(items => items.filter(item => item !== value)); setCurrentPage(1) }}><X className="h-3 w-3" /></button></span>)}{statusFilter.map(value => <span key={value} className="flex shrink-0 items-center gap-1 rounded bg-secondary px-2 py-1 text-xs">{value === 'pending' ? 'Menunggu' : 'Selesai'}<button type="button" aria-label={`Hapus filter ${value}`} onClick={() => { setStatusFilter(items => items.filter(item => item !== value)); setCurrentPage(1) }}><X className="h-3 w-3" /></button></span>)}{selectedTags.map(value => <span key={value} className="flex shrink-0 items-center gap-1 rounded bg-secondary px-2 py-1 text-xs">{tags.find(t => t.id === value)?.name ?? 'Tag'}<button type="button" aria-label="Hapus filter tag" onClick={() => { setSelectedTags(items => items.filter(item => item !== value)); setCurrentPage(1) }}><X className="h-3 w-3" /></button></span>)}</div>, targets.search)}
+      {targets && createPortal(<Popover open={filterOpen} onOpenChange={open => { if (open) setDraft({ tahun: selectedTahun, jenis: [...jenisFilter], status: [...statusFilter], tag: [...selectedTags] }); setFilterOpen(open) }}><PopoverTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9" aria-label="Filter distribusi"><Filter className="h-4 w-4" /></Button></PopoverTrigger><PopoverContent align="end" className="w-[720px] max-w-[calc(100vw-2rem)] space-y-4"><p className="font-semibold">Filter distribusi</p><div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4"><fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">Tahun zakat</legend>{tahunZakatList.map(t => <label key={t.id} className="flex items-center gap-2 text-sm"><Checkbox checked={draft.tahun === t.id} disabled={loadingTahunZakat} onCheckedChange={checked => { if (checked) setDraft(d => ({ ...d, tahun: t.id })) }} />{t.tahun_hijriah} ({t.tahun_masehi}){t.is_active ? ' - Aktif' : ''}</label>)}</fieldset>{([{ key: 'jenis', title: 'Jenis', options: [{ id: 'beras', name: 'Beras' }, { id: 'uang', name: 'Uang' }] }, { key: 'status', title: 'Status', options: [{ id: 'pending', name: 'Menunggu' }, { id: 'selesai', name: 'Selesai' }] }, { key: 'tag', title: 'Tag', options: tags }] as const).map(group => <fieldset key={group.key} className="space-y-2"><legend className="mb-2 text-sm font-medium">{group.title}</legend>{group.options.map(option => <label key={option.id} className="flex items-center gap-2 text-sm"><Checkbox checked={draft[group.key].includes(option.id)} onCheckedChange={checked => setDraft(d => ({ ...d, [group.key]: checked === true ? [...d[group.key], option.id] : d[group.key].filter(value => value !== option.id) }))} />{option.name}</label>)}{group.key === 'tag' && !group.options.length && <p className="text-sm text-muted-foreground">Belum ada tag.</p>}</fieldset>)}</div><p className="text-xs text-muted-foreground">Pilih satu tahun untuk stok dan distribusi. Pilihan dalam kelompok yang sama mencakup salah satu nilai yang dipilih.</p><div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setFilterOpen(false)}>Batal</Button><Button disabled={!draft.tahun} onClick={() => { setSelectedTahun(draft.tahun); setJenisFilter(draft.jenis); setStatusFilter(draft.status); setSelectedTags(draft.tag); setCurrentPage(1); setFilterOpen(false) }}>Terapkan</Button></div></PopoverContent></Popover>, targets.filter)}
 
       {/* Stock Summary */}
-      {selectedTahun && !loadingStok && (
-        <div className="grid gap-4 md:grid-cols-2">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Stok Beras</CardTitle>
-              <Package className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-2">
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Total Pemasukan:</span>
-                  <span>{formatNumber(stok.total_pemasukan_beras)} kg</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Total Distribusi:</span>
-                  <span>{formatNumber(stok.total_distribusi_beras)} kg</span>
-                </div>
-                <div className="flex justify-between pt-2 border-t">
-                  <span className="font-semibold">Sisa Stok:</span>
-                  <span
-                    className={`text-2xl font-bold ${
-                      stok.sisa_beras > 0 ? 'text-green-600' : 'text-red-600'
-                    }`}
-                  >
-                    {formatNumber(stok.sisa_beras)} kg
-                  </span>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+      {selectedTahun && stokError && <div role="alert">Stok zakat belum dapat dimuat. <Button variant="link" onClick={() => void retryStok()}>Coba lagi</Button></div>}
 
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Stok Uang</CardTitle>
-              <DollarSign className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-2">
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Total Pemasukan:</span>
-                  <span>{formatCurrency(stok.total_pemasukan_uang)}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Total Distribusi:</span>
-                  <span>{formatCurrency(stok.total_distribusi_uang)}</span>
-                </div>
-                <div className="flex justify-between pt-2 border-t">
-                  <span className="font-semibold">Sisa Stok:</span>
-                  <span
-                    className={`text-2xl font-bold ${
-                      stok.sisa_uang > 0 ? 'text-green-600' : 'text-red-600'
-                    }`}
-                  >
-                    {formatCurrency(stok.sisa_uang)}
-                  </span>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
+      {selectedTahun && !loadingStok && !stokError && !!stok.rekonsiliasi_belum_ditinjau && <div role="alert" className="rounded-md border p-3 text-sm">{stok.rekonsiliasi_belum_ditinjau} rekonsiliasi belum memiliki kategori dan belum dihitung dalam stok. Tinjau kategorinya di Pengaturan.</div>}
 
       {/* Warning if stock is zero */}
-      {selectedTahun && !loadingStok && (stok.sisa_beras === 0 && stok.sisa_uang === 0) && (
+      {selectedTahun && !loadingStok && !stokError && (stok.sisa_beras === 0 && stok.sisa_uang === 0) && (
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
           <AlertDescription>
@@ -247,35 +123,20 @@ export default function Distribusi() {
       )}
 
       {/* Distribusi Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Daftar Distribusi</CardTitle>
-        </CardHeader>
-        <CardContent>
+      <section className="space-y-4">
           <DistribusiTable
             data={distribusiData?.data || []}
             totalCount={distribusiData?.totalCount || 0}
             isLoading={loadingDistribusi}
             currentPage={currentPage}
+            onOpen={item => navigate(`/distribusi/${item.id}`, { state: { origin: { label: 'Distribusi Zakat', to: '/distribusi', state: { distribusiContext: { tahun: selectedTahun, jenis: jenisFilter, status: statusFilter, tags: selectedTags, page: currentPage } } } } })}
+            canDelete={hasRole(['admin'])}
             onPrint={handlePrint}
             onMarkSelesai={(id) => setSelesaiId(id)}
             onDelete={(id) => setDeleteId(id)}
-            onFilterJenis={(jenis: string) => setJenisFilter(jenis as 'semua' | 'beras' | 'uang')}
-            onFilterStatus={(status: string) => setStatusFilter(status as 'semua' | 'pending' | 'selesai')}
-            onFilterTag={(tagId) => setSelectedTagId(tagId)}
             onPageChange={setCurrentPage}
           />
-        </CardContent>
-      </Card>
-
-      {/* Form Dialog */}
-      <DistribusiForm
-        open={formOpen}
-        onOpenChange={setFormOpen}
-        onSubmit={handleSubmit}
-        isSubmitting={createMutation.isPending}
-        tahunZakatId={selectedTahun}
-      />
+      </section>
 
       {/* Print Dialog */}
       <BuktiTerima

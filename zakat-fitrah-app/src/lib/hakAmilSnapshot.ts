@@ -51,7 +51,6 @@ export async function createHakAmilSnapshot(input: CreateSnapshotInput): Promise
 
   const { error } = await supabase
     .from('hak_amil_snapshots')
-    // @ts-expect-error - hak_amil_snapshots table exists but types not yet regenerated
     .insert(snapshotPayload);
 
   if (error) {
@@ -59,6 +58,16 @@ export async function createHakAmilSnapshot(input: CreateSnapshotInput): Promise
     // Don't throw - snapshot failure should not block the transaction
     // but we log it for monitoring
   }
+}
+
+/** Ensure a retry creates at most one snapshot without rewriting an existing one. */
+export async function ensureHakAmilSnapshot(input: CreateSnapshotInput): Promise<void> {
+  const sourceColumn = input.sourceType === 'pemasukan_uang' ? 'pemasukan_uang_id' : input.sourceType === 'pemasukan_beras' ? 'pemasukan_beras_id' : 'rekonsiliasi_id';
+  const { data, error } = await supabase.from('hak_amil_snapshots').select('id').eq(sourceColumn, input.sourceId).limit(1);
+  if (error) throw error;
+  if (data?.length) return;
+  const { error: insertError } = await supabase.from('hak_amil_snapshots').insert(buildSnapshotPayload(input));
+  if (insertError && insertError.code !== '23505') throw insertError;
 }
 
 /**
@@ -100,7 +109,7 @@ export async function upsertHakAmilSnapshot(input: CreateSnapshotInput): Promise
   await createHakAmilSnapshot(input);
 }
 
-function buildSnapshotPayload(input: CreateSnapshotInput): Partial<HakAmilSnapshotInsert> {
+function buildSnapshotPayload(input: CreateSnapshotInput): HakAmilSnapshotInsert {
   const basisMode = input.basisMode ?? DEFAULT_HAK_AMIL_BASIS_MODE;
 
   const breakdown = buildHakAmilBreakdown({
@@ -110,7 +119,7 @@ function buildSnapshotPayload(input: CreateSnapshotInput): Partial<HakAmilSnapsh
     basisMode,
   });
 
-  const snapshotPayload: Partial<HakAmilSnapshotInsert> = {
+  const snapshotPayload: HakAmilSnapshotInsert = {
     tahun_zakat_id: input.tahunZakatId,
     kategori: input.kategori,
     tanggal: input.tanggal,

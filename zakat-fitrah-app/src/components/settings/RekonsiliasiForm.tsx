@@ -40,11 +40,12 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { useCreateRekonsiliasi } from '@/hooks/useRekonsiliasi';
+import { useCreateRekonsiliasi, rekonsiliasiKategoriLabels } from '@/hooks/useRekonsiliasi';
 
 const rekonsiliasiSchema = z.object({
   tahun_zakat_id: z.string().min(1, 'Tahun zakat wajib dipilih'),
   jenis: z.enum(['uang', 'beras']),
+  kategori: z.enum(['zakat_fitrah', 'zakat_maal', 'infak', 'fidyah']),
   akun: z.enum(['kas', 'bank']).optional(),
   jumlah: z
     .number()
@@ -92,9 +93,9 @@ export function RekonsiliasiForm({ tahunZakatId, tahunOptions }: RekonsiliasiFor
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={next => { if (next && !form.getValues('tahun_zakat_id') && tahunZakatId) form.setValue('tahun_zakat_id', tahunZakatId); setOpen(next); }}>
       <DialogTrigger asChild>
-        <Button>
+        <Button disabled={import.meta.env.VITE_OFFLINE_MODE === 'true'} title={import.meta.env.VITE_OFFLINE_MODE === 'true' ? 'Rekonsiliasi belum tersedia dalam mode demo' : undefined}>
           <Plus className="mr-2 h-4 w-4" />
           Tambah Rekonsiliasi
         </Button>
@@ -179,6 +180,8 @@ export function RekonsiliasiForm({ tahunZakatId, tahunOptions }: RekonsiliasiFor
               />
             )}
 
+            <FormField control={form.control} name="kategori" render={({ field }) => <FormItem><FormLabel>Kategori</FormLabel><Select onValueChange={field.onChange} value={field.value}><FormControl><SelectTrigger><SelectValue placeholder="Pilih kategori" /></SelectTrigger></FormControl><SelectContent>{Object.entries(rekonsiliasiKategoriLabels).map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}</SelectContent></Select><FormMessage /></FormItem>} />
+
             <FormField
               control={form.control}
               name="jumlah"
@@ -187,7 +190,7 @@ export function RekonsiliasiForm({ tahunZakatId, tahunOptions }: RekonsiliasiFor
                   <FormLabel>Jumlah {jenis === 'uang' ? '(Rp)' : '(kg)'}</FormLabel>
                   <FormControl>
                     <Input
-                      type="number"
+                      selectZeroOnFocus type="number"
                       step="0.01"
                       placeholder={jenis === 'uang' ? '0' : '0.00'}
                       value={field.value ?? ''}

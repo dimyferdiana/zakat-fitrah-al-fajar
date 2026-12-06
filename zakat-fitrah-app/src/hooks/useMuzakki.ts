@@ -2,17 +2,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { toast } from 'sonner';
 import { offlineStore } from '@/lib/offlineStore';
+import { offlineContactRpc } from '@/lib/offlineContacts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const muzakkiClient = supabase as unknown as SupabaseClient;
 const OFFLINE_MODE = import.meta.env.VITE_OFFLINE_MODE === 'true';
-
-interface MuzakkiRecord {
-  id: string;
-  nama_kk: string;
-  alamat: string;
-  no_telp: string | null;
-}
 
 interface TahunZakatRecord {
   id: string;
@@ -75,6 +69,9 @@ export interface MuzakkiMaster {
   identitas_terverifikasi?: boolean;
   aktif?: boolean;
   rumah_tangga_id?: string | null;
+  contact_id?: string | null;
+  mapping_status?: string;
+  program_status?: string;
 }
 
 interface MuzakkiListParams {
@@ -83,6 +80,7 @@ interface MuzakkiListParams {
   pageSize?: number;
   sortBy?: 'nama_kk' | 'alamat' | 'no_telp' | 'nik' | 'created_at';
   sortOrder?: 'asc' | 'desc';
+  programOnly?: boolean;
 }
 
 interface CreateMuzakkiInput {
@@ -191,9 +189,18 @@ export function useMuzakkiList(params: MuzakkiListParams) {
         const to = from + pageSize;
 
         return {
-          data: items.slice(from, to) as unknown as MuzakkiMaster[],
+          data: items.slice(from, to).map(item => ({ ...item, mapping_status: item.contact_id ? 'linked' : 'unreviewed', program_status: 'active' })) as unknown as MuzakkiMaster[],
           count,
         };
+      }
+
+      if (params.programOnly) {
+        const { data, error } = await muzakkiClient.rpc('zakat_muzakki_list_v1', {
+          p_search: params.search || null, p_page: params.page || 1, p_page_size: params.pageSize || 20,
+          p_sort: params.sortBy || 'nama_kk', p_order: params.sortOrder || 'asc',
+        });
+        if (error) throw error;
+        return data as { data: MuzakkiMaster[]; count: number };
       }
 
       let query = (supabase as unknown as SupabaseClient).from('muzakki').select('id, nama_kk, nama_lengkap, jenis_identitas, identitas_terverifikasi, aktif, rumah_tangga_id, alamat, no_telp, nik, rt, rw, jenis_kelamin, tanggal_lahir, keterangan, user_id', { count: 'exact' });
@@ -272,31 +279,9 @@ export function useUpdateMuzakki() {
   return useMutation({
     mutationFn: async (input: UpdateMuzakkiInput) => {
       if (OFFLINE_MODE) {
-        offlineStore.muzakki = offlineStore.muzakki.map((item) =>
-          item.id === input.id
-            ? {
-                ...item,
-                nama_kk: input.nama_kk,
-                alamat: input.alamat,
-                no_telp: input.no_telp || null,
-              }
-            : item
-        );
-
-        offlineStore.pembayaran = offlineStore.pembayaran.map((item) =>
-          item.muzakki_id === input.id
-            ? {
-                ...item,
-                muzakki: {
-                  ...item.muzakki,
-                  nama_kk: input.nama_kk,
-                  alamat: input.alamat,
-                  no_telp: input.no_telp || null,
-                },
-              }
-            : item
-        );
-
+        const person = offlineStore.getMuzakkiById(input.id);
+        const contact = offlineStore.requireContact(person?.contact_id);
+        await offlineContactRpc('contact_update_v1', { p_request: crypto.randomUUID(), p_id: contact.id, p_expected_version: contact.version, p_reason: 'Pembaruan data demo', p_data: { full_name: input.nama_kk, address: input.alamat || null, phone: input.no_telp || null } });
         return offlineStore.getMuzakkiById(input.id);
       }
 
@@ -305,6 +290,8 @@ export function useUpdateMuzakki() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['muzakki-list'] });
       queryClient.invalidateQueries({ queryKey: ['pembayaran-list'] });
+      queryClient.invalidateQueries({ queryKey: ['contacts'] });
+      queryClient.invalidateQueries({ queryKey: ['mustahik-list'] });
       toast.success('Data muzakki berhasil diperbarui');
     },
     onError: (error: Error) => {
@@ -355,16 +342,19 @@ export function useMuzakkiTransactionHistory(params: MuzakkiTransactionHistoryPa
         `
         )
         .eq('muzakki_id', params.muzakkiId)
-        .order('tanggal_bayar', { ascending: false });
+        .order('tanggal_bayar', { ascending: false }).order('id', { ascending: false });
 
       if (params.tahunZakatId) {
         query = query.eq('tahun_zakat_id', params.tahunZakatId);
       }
 
-      const { data, error } = await query;
-      if (error) throw error;
-
-      return (data || []) as unknown as PembayaranZakat[];
+      const rows: PembayaranZakat[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await query.range(from, from + 999);
+        if (error) throw error;
+        rows.push(...(data as unknown as PembayaranZakat[]));
+        if (data.length < 1000) return rows;
+      }
     },
     enabled: !!params.muzakkiId,
   });
@@ -553,8 +543,9 @@ export function useCreatePembayaran() {
     mutationFn: async (input: CreatePembayaranInput) => {
       if (OFFLINE_MODE) {
         const tahunZakat = offlineStore.getTahunZakatList().find((t) => t.id === input.tahun_zakat_id);
+        if (!input.muzakki_id) throw new Error('Pilih Kontak aktif sebelum mencatat pembayaran zakat.');
         const nilaiPerJiwa = input.jenis_zakat === 'beras' ? (tahunZakat?.nilai_beras_kg ?? 2.5) : (tahunZakat?.nilai_uang_rp ?? 45000);
-        const mzk = input.muzakki_id ? offlineStore.getMuzakkiById(input.muzakki_id) : offlineStore.addMuzakki({ nama_kk: input.nama_kk, alamat: input.alamat, no_telp: input.no_telp || null });
+        const mzk = offlineStore.getMuzakkiById(input.muzakki_id);
         if (!mzk) throw new Error('Data orang yang dipilih tidak ditemukan.');
         return offlineStore.addPembayaran({
           muzakki_id: mzk.id,
@@ -579,15 +570,7 @@ export function useCreatePembayaran() {
         if (!selected) throw new Error('Data orang yang dipilih tidak ditemukan.');
         muzakkiId = (selected as { id: string }).id;
       } else {
-        // Create new muzakki
-        const { data: newMuzakki, error: muzakkiError } = await muzakkiClient.from('muzakki').insert({
-          nama_kk: input.nama_kk,
-          alamat: input.alamat,
-          no_telp: input.no_telp || null,
-        }).select().single();
-
-        if (muzakkiError) throw muzakkiError;
-        muzakkiId = (newMuzakki as MuzakkiRecord).id;
+        throw new Error('Pilih Kontak aktif sebelum mencatat pembayaran zakat.');
       }
 
       // Get nilai per orang from active tahun_zakat
@@ -734,6 +717,7 @@ export function useCreatePembayaran() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['pembayaran-list'] });
+      queryClient.invalidateQueries({ queryKey: ['stok-check'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
       
       if (shouldSplitPayment(variables)) {
@@ -830,6 +814,7 @@ export function useUpdatePembayaran() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pembayaran-list'] });
+      queryClient.invalidateQueries({ queryKey: ['stok-check'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
       toast.success('Pembayaran zakat berhasil diperbarui');
     },
@@ -852,6 +837,7 @@ export function useDeletePembayaran() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pembayaran-list'] });
+      queryClient.invalidateQueries({ queryKey: ['stok-check'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
       toast.success('Pembayaran zakat berhasil dihapus');
     },

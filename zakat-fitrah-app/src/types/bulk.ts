@@ -43,6 +43,9 @@ export interface BulkSubmissionMeta {
   receiptNo: string;
   /** Max rows allowed per receipt (admin-configurable; default 10). */
   rowLimit: number;
+  /** Stable across retries of the same set of entries. */
+  batchId?: string;
+  transactionDate?: string;
 }
 
 /**

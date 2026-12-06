@@ -1,9 +1,27 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { toast } from 'sonner'
+import { defaultQurbanShareQuota } from '@/lib/qurbanQuota'
+import { contactRpc } from '@/hooks/useContacts'
 import type { QurbanCoupon, QurbanCouponWithRecipient, QurbanCouponListParams } from '@/types/qurban'
 
 const COUPONS_QUERY_KEY = 'qurban-coupons'
+
+type CouponDocumentIdentity = NonNullable<QurbanCoupon['document_identity']>
+export async function attachCouponDocumentIdentities<T extends QurbanCoupon>(coupons: T[]): Promise<T[]> {
+  if (!coupons.length) return coupons
+  const identities: CouponDocumentIdentity[] = []
+  const ids = [...new Set(coupons.map(coupon => coupon.id))]
+  for (let start=0; start<ids.length; start+=100) identities.push(...await contactRpc<CouponDocumentIdentity[]>('qurban_coupon_documents_v1', { p_ids: ids.slice(start,start+100) }))
+  const byId = new Map(identities.map(identity => [identity.id, identity]))
+  return coupons.map(coupon => ({ ...coupon, document_identity: byId.get(coupon.id) }))
+}
+
+export async function assertCouponDocumentCurrent(coupon: QurbanCoupon): Promise<void> {
+  const [current] = await contactRpc<CouponDocumentIdentity[]>('qurban_coupon_documents_v1', { p_ids: [coupon.id] })
+  if (!current?.verified || !current.identity_name) throw new Error('Identitas kupon belum ditinjau. Tinjau pemetaan sebelum mencetak atau mengunduh.')
+  if (!coupon.document_identity || current.fingerprint !== coupon.document_identity.fingerprint) throw new Error('Data kupon telah berubah. Tutup dan buka ulang sebelum mencetak atau mengunduh.')
+}
 
 // ---- List query ----
 export function useQurbanCouponsByEvent(
@@ -37,7 +55,7 @@ export function useQurbanCouponsByEvent(
 
       const { data, error, count } = await query
       if (error) throw error
-      return { data: (data || []) as QurbanCouponWithRecipient[], count: count ?? 0 }
+      return { data: await attachCouponDocumentIdentities((data || []) as QurbanCouponWithRecipient[]), count: count ?? 0 }
     },
     enabled: !!eventId,
   })
@@ -61,7 +79,8 @@ export function useCouponByToken(token: string | null) {
         .eq('token', token)
         .maybeSingle()
       if (error) throw error
-      return data as QurbanCouponWithRecipient | null
+      if (!data) return null
+      return (await attachCouponDocumentIdentities([data as QurbanCouponWithRecipient]))[0]
     },
     enabled: !!token,
   })
@@ -110,6 +129,8 @@ export function useGenerateMuzakkiCoupon() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: [COUPONS_QUERY_KEY, variables.eventId] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       toast.success('Kupon berhasil dibuat')
     },
     onError: (err: Error) => toast.error(`Gagal membuat kupon: ${err.message}`),
@@ -153,10 +174,24 @@ export function useGenerateMustahikCoupons() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: [COUPONS_QUERY_KEY, variables.eventId] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       toast.success('Kupon berhasil dibuat untuk semua mustahik yang dipilih')
     },
     onError: (err: Error) => toast.error(`Gagal membuat kupon: ${err.message}`),
   })
+}
+
+export function redeemErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  if (message.includes('ALREADY_REDEEMED')) return 'Kupon sudah pernah ditebus.'
+  if (message.includes('WRONG_EVENT')) return 'Kupon tidak berlaku untuk kegiatan yang dipilih.'
+  if (message.includes('CANCELLED')) return 'Kupon sudah dibatalkan.'
+  if (message.includes('EXPIRED')) return 'Kupon sudah kedaluwarsa.'
+  if (message.includes('SHARE_COUPON_REVIEW_REQUIRED')) return 'Kupon share lama perlu ditinjau sebelum digunakan untuk distribusi.'
+  if (message.includes('NOT_FOUND')) return 'Kupon tidak ditemukan atau token tidak valid.'
+  if (message.includes('FORBIDDEN')) return 'Akun ini tidak diizinkan menebus kupon.'
+  return 'Penebusan belum berhasil. Periksa status kupon dan coba lagi.'
 }
 
 // ---- Redeem by token ----
@@ -170,37 +205,18 @@ export function useRedeemCouponByToken() {
       token: string
       expectedEventId: string
     }) => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) throw new Error('Not authenticated')
-
-      // Fetch coupon
-      const { data: coupon, error: fetchErr } = await supabase
-        .from('qurban_coupons')
-        .select('*')
-        .eq('token', token)
-        .maybeSingle()
-      if (fetchErr) throw fetchErr
-      if (!coupon) throw new Error('NOT_FOUND')
-
-      if (coupon.status === 'redeemed') throw new Error('ALREADY_REDEEMED:' + coupon.redeemed_at)
-      if (coupon.status === 'cancelled') throw new Error('CANCELLED')
-      if (new Date(coupon.expires_at) < new Date()) throw new Error('EXPIRED')
-      if (coupon.event_id !== expectedEventId) throw new Error('WRONG_EVENT')
-
-      const { data, error } = await supabase
-        .from('qurban_coupons')
-        .update({ status: 'redeemed', redeemed_at: new Date().toISOString(), redeemed_by: user.id })
-        .eq('id', coupon.id)
-        .select()
-        .single()
-      if (error) throw error
-      return data as QurbanCoupon
+      return contactRpc<QurbanCoupon>('qurban_redeem_coupon_v1', { p_event: expectedEventId, p_token: token, p_coupon: null })
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: [COUPONS_QUERY_KEY, variables.expectedEventId] })
+      queryClient.invalidateQueries({ queryKey: [COUPONS_QUERY_KEY, 'token', variables.token] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
     },
-    onError: () => {
-      // Caller handles error message display — don't auto-toast here
+    onError: (_error, variables) => {
+      // A competing redemption may have changed the coupon after it was displayed.
+      queryClient.invalidateQueries({ queryKey: [COUPONS_QUERY_KEY, 'token', variables.token] })
+      queryClient.invalidateQueries({ queryKey: [COUPONS_QUERY_KEY, variables.expectedEventId] })
     },
   })
 }
@@ -209,33 +225,19 @@ export function useRedeemCouponByToken() {
 export function useRedeemCouponManually() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async ({ couponId }: { couponId: string; eventId: string }) => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) throw new Error('Not authenticated')
-
-      const { data: coupon, error: fetchErr } = await supabase
-        .from('qurban_coupons')
-        .select('*')
-        .eq('id', couponId)
-        .single()
-      if (fetchErr) throw fetchErr
-      if (coupon.status !== 'active') throw new Error('Kupon sudah tidak aktif')
-      if (new Date(coupon.expires_at) < new Date()) throw new Error('Kupon sudah kedaluwarsa')
-
-      const { data, error } = await supabase
-        .from('qurban_coupons')
-        .update({ status: 'redeemed', redeemed_at: new Date().toISOString(), redeemed_by: user.id })
-        .eq('id', couponId)
-        .select()
-        .single()
-      if (error) throw error
-      return data as QurbanCoupon
+    mutationFn: async ({ couponId, eventId }: { couponId: string; eventId: string }) => {
+      return contactRpc<QurbanCoupon>('qurban_redeem_coupon_v1', { p_event: eventId, p_token: null, p_coupon: couponId })
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: [COUPONS_QUERY_KEY, variables.eventId] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       toast.success('Kupon berhasil ditebus')
     },
-    onError: (err: Error) => toast.error(`Gagal menebus kupon: ${err.message}`),
+    onError: (err: Error, variables) => {
+      queryClient.invalidateQueries({ queryKey: [COUPONS_QUERY_KEY, variables.eventId] })
+      toast.error(redeemErrorMessage(err))
+    },
   })
 }
 
@@ -243,18 +245,16 @@ export function useRedeemCouponManually() {
 export function useCancelCoupon() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async ({ couponId }: { couponId: string; eventId: string }) => {
-      const { data, error } = await supabase
-        .from('qurban_coupons')
-        .update({ status: 'cancelled' })
-        .eq('id', couponId)
-        .select()
-        .single()
+    mutationFn: async ({ couponId, eventId, reason, requestId }: { couponId: string; eventId: string; reason: string; requestId: string }) => {
+      const client = supabase as unknown as import('@supabase/supabase-js').SupabaseClient
+      const { data, error } = await client.rpc('qurban_cancel_coupon_v1', { p_request: requestId, p_event: eventId, p_coupon: couponId, p_reason: reason })
       if (error) throw error
       return data
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: [COUPONS_QUERY_KEY, variables.eventId] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       toast.success('Kupon berhasil dibatalkan')
     },
     onError: (err: Error) => toast.error(`Gagal membatalkan kupon: ${err.message}`),
@@ -304,27 +304,13 @@ export function useMuzakkiDistributionCoupons(eventId: string | null, muzakkiId:
     queryKey: [COUPONS_QUERY_KEY, eventId, 'muzakki-distribution', muzakkiId],
     queryFn: async () => {
       if (!eventId || !muzakkiId) return []
-      const { data, error } = await supabase
-        .from('qurban_coupons')
-        .select('*')
-        .eq('event_id', eventId)
-        .eq('recipient_type', 'muzakki')
-        .eq('recipient_id', muzakkiId)
-        .is('qurban_share_id', null)
-        .in('status', ['active', 'redeemed'])
-        .order('created_at', { ascending: true })
-      if (error) throw error
-      return (data || []) as QurbanCoupon[]
+      return fetchMuzakkiDistributionCouponsForIds(eventId, [muzakkiId])
     },
     enabled: !!eventId && !!muzakkiId,
   })
 }
 
 // ---- Muzakki distribution status (for pengurban panel) ----
-// Target counts: sapi pengurban = 5, kambing-only = 3
-const SAPI_TARGET = 5
-const KAMBING_TARGET = 3
-
 export interface MuzakkiDistributionStatus {
   muzakki_id: string
   nama_kk: string
@@ -350,6 +336,8 @@ export function useQurbanMuzakkiDistributionStatus(eventId: string | null) {
           jenis,
           qurban_shares(
             muzakki_id,
+            contact_id,
+            status_pembayaran,
             muzakki(id, nama_kk, no_telp)
           )
         `)
@@ -360,7 +348,7 @@ export function useQurbanMuzakkiDistributionStatus(eventId: string | null) {
       // 2. Get existing distribution coupons (share_id IS NULL = distribution, not ownership)
       const { data: coupons, error: couponsError } = await supabase
         .from('qurban_coupons')
-        .select('recipient_id')
+        .select('recipient_id,contact_id')
         .eq('event_id', eventId)
         .eq('recipient_type', 'muzakki')
         .is('qurban_share_id', null)
@@ -370,8 +358,10 @@ export function useQurbanMuzakkiDistributionStatus(eventId: string | null) {
 
       // 3. Build coupon count map
       const couponCountMap = new Map<string, number>()
-      for (const c of coupons ?? []) {
-        couponCountMap.set(c.recipient_id, (couponCountMap.get(c.recipient_id) ?? 0) + 1)
+      const couponCountByContact = new Map<string, number>()
+      for (const c of (coupons ?? []) as unknown as { recipient_id: string; contact_id: string | null }[]) {
+        if (c.contact_id) couponCountByContact.set(c.contact_id, (couponCountByContact.get(c.contact_id) ?? 0) + 1)
+        else couponCountMap.set(c.recipient_id, (couponCountMap.get(c.recipient_id) ?? 0) + 1)
       }
 
       // 4. Aggregate per muzakki
@@ -379,6 +369,9 @@ export function useQurbanMuzakkiDistributionStatus(eventId: string | null) {
       for (const animal of animals ?? []) {
         const jenis = animal.jenis as 'sapi' | 'kambing'
         for (const share of (animal.qurban_shares) ?? []) {
+          const shareData = share as typeof share & { contact_id: string | null }
+          const shareQuota = defaultQurbanShareQuota(jenis, share.status_pembayaran)
+          if (shareQuota === 0) continue
           const muzakkiId = share.muzakki_id as string
           const m = share.muzakki as { id: string; nama_kk: string; no_telp: string | null } | null
           if (!muzakkiMap.has(muzakkiId)) {
@@ -389,19 +382,20 @@ export function useQurbanMuzakkiDistributionStatus(eventId: string | null) {
               hasSapi: false,
               hasKambing: false,
               targetCount: 0,
-              currentCount: couponCountMap.get(muzakkiId) ?? 0,
+              currentCount: (couponCountMap.get(muzakkiId) ?? 0) + (shareData.contact_id ? couponCountByContact.get(shareData.contact_id) ?? 0 : 0),
               deficit: 0,
             })
           }
           const entry = muzakkiMap.get(muzakkiId)!
           if (jenis === 'sapi') entry.hasSapi = true
           if (jenis === 'kambing') entry.hasKambing = true
+          entry.targetCount += shareQuota
         }
       }
 
       // 5. Calculate targets and deficits
       return Array.from(muzakkiMap.values()).map((entry) => {
-        const target = entry.hasSapi ? SAPI_TARGET : KAMBING_TARGET
+        const target = entry.targetCount
         return {
           ...entry,
           targetCount: target,
@@ -453,6 +447,8 @@ export function useGeneratePengurbanDistributionCoupons() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: [COUPONS_QUERY_KEY, variables.eventId] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       queryClient.invalidateQueries({ queryKey: ['qurban-muzakki-distribution-status', variables.eventId] })
       toast.success('Kupon pengurban berhasil dibuat')
     },
@@ -466,18 +462,39 @@ export async function fetchMuzakkiDistributionCouponsForIds(
   muzakkiIds: string[]
 ): Promise<QurbanCoupon[]> {
   if (muzakkiIds.length === 0) return []
-  const { data, error } = await supabase
-    .from('qurban_coupons')
-    .select('*')
-    .eq('event_id', eventId)
-    .eq('recipient_type', 'muzakki')
-    .is('qurban_share_id', null)
-    .in('status', ['active', 'redeemed'])
-    .in('recipient_id', muzakkiIds)
-    .order('recipient_id', { ascending: true })
-    .order('created_at', { ascending: true })
-  if (error) throw error
-  return (data || []) as QurbanCoupon[]
+  const client = supabase as unknown as import('@supabase/supabase-js').SupabaseClient
+  const contactIds = new Set<string>()
+  for (let start=0; start<muzakkiIds.length; start+=100) for (let offset=0; ; offset+=500) {
+    const { data, error } = await client.from('qurban_shares').select('id,contact_id').eq('event_id',eventId).in('muzakki_id',muzakkiIds.slice(start,start+100)).order('id',{ascending:true}).range(offset,offset+499)
+    if (error) throw error
+    for (const share of data ?? []) if (share.contact_id) contactIds.add(share.contact_id as string)
+    if ((data?.length ?? 0)<500) break
+  }
+  const coupons = new Map<string,QurbanCoupon>()
+  const collect = async (column: 'contact_id' | 'recipient_id', ids: string[], legacyOnly: boolean) => {
+    for (let start=0; start<ids.length; start+=100) for (let offset=0; ; offset+=500) {
+      let query = client.from('qurban_coupons').select('*').eq('event_id',eventId).eq('recipient_type','muzakki').is('qurban_share_id',null).in('status',['active','redeemed']).in(column,ids.slice(start,start+100))
+      if (legacyOnly) query=query.is('contact_id',null)
+      const {data,error}=await query.order('id',{ascending:true}).range(offset,offset+499)
+      if (error) throw error
+      for (const coupon of (data ?? []) as QurbanCoupon[]) coupons.set(coupon.id,coupon)
+      if ((data?.length ?? 0)<500) break
+    }
+  }
+  await collect('contact_id',[...contactIds],false)
+  await collect('recipient_id',muzakkiIds,true)
+  return attachCouponDocumentIdentities([...coupons.values()])
+}
+
+export async function fetchQurbanCouponsForIds(eventId: string, couponIds: string[]): Promise<QurbanCoupon[]> {
+  const coupons: QurbanCoupon[] = []
+  for (let start=0; start<couponIds.length; start+=100) {
+    const { data, error } = await supabase.from('qurban_coupons').select('*').eq('event_id',eventId).in('id',couponIds.slice(start,start+100))
+    if (error) throw error
+    coupons.push(...(data || []) as QurbanCoupon[])
+  }
+  if (coupons.length !== new Set(couponIds).size) throw new Error('Sebagian kupon tidak tersedia atau tidak diizinkan.')
+  return attachCouponDocumentIdentities(coupons)
 }
 
 // ---- Update expiry ----
@@ -500,6 +517,8 @@ export function useUpdateCouponExpiry() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: [COUPONS_QUERY_KEY, variables.eventId] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       toast.success('Tanggal berlaku kupon berhasil diperbarui')
     },
     onError: (err: Error) => toast.error(`Gagal memperbarui expiry: ${err.message}`),

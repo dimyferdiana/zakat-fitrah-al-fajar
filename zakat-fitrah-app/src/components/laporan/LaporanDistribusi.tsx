@@ -1,14 +1,11 @@
+import { ReportDataTable, ReportViewButtons, type ReportView, type ReportTableState } from '@/components/laporan/ReportViews';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '@/lib/auth';
+import { ReportToolbar, ReportExport } from '@/components/laporan/ReportToolbar';
+import { RingkasanStokDistribusi } from '@/components/laporan/RingkasanStokDistribusi';
 import { useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Select,
   SelectContent,
@@ -23,40 +20,55 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { Badge } from '@/components/ui/badge';
-import { Download, FileText, Calendar as CalendarIcon } from 'lucide-react';
+import { Filter, Calendar as CalendarIcon } from 'lucide-react';
 import { format } from 'date-fns';
 import { id as localeId } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
-import { useDistribusiList } from '@/hooks/useDistribusi';
+import { useDistribusiList, type Distribusi } from '@/hooks/useDistribusi';
 import { useKategoriMustahik } from '@/hooks/useMustahik';
 import { exportDistribusiPDF, exportDistribusiExcel } from '@/utils/export';
 
 interface LaporanDistribusiProps {
   tahunZakatId: string;
+  tahunSelector: React.ReactNode;
+  tahunLabel: string;
+  onFilterOpen: () => void;
+  onApplyTahun: () => void;
 }
 
-export function LaporanDistribusi({ tahunZakatId }: LaporanDistribusiProps) {
-  const [dateFrom, setDateFrom] = useState<Date | undefined>(undefined);
-  const [dateTo, setDateTo] = useState<Date | undefined>(undefined);
-  const [kategoriFilter, setKategoriFilter] = useState<string>('semua');
-  const [currentPage, setCurrentPage] = useState(1);
+export function LaporanDistribusi({ tahunZakatId, tahunSelector, tahunLabel, onFilterOpen, onApplyTahun }: LaporanDistribusiProps) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { user } = useAuth();
+  const saved = location.state?.laporanDistribusiContext as { tahunZakatId: string; dateFrom?: string; dateTo?: string; kategoriFilter: string; view: ReportView; tableState?: ReportTableState } | undefined;
+  const [view, setView] = useState<ReportView>(saved?.view ?? 'summary');
+  const [tableState, setTableState] = useState<ReportTableState>(saved?.tableState ?? { sort: null, page: 1 });
+  const [dateFrom, setDateFrom] = useState<Date | undefined>(() => saved?.dateFrom ? new Date(saved.dateFrom) : undefined);
+  const [dateTo, setDateTo] = useState<Date | undefined>(() => saved?.dateTo ? new Date(saved.dateTo) : undefined);
+  const [kategoriFilter, setKategoriFilter] = useState<string>(saved?.kategoriFilter ?? 'semua');
+  const [draftFrom, setDraftFrom] = useState<Date | undefined>();
+  const [draftTo, setDraftTo] = useState<Date | undefined>();
+  const [draftKategori, setDraftKategori] = useState('semua');
+  const [filterOpen, setFilterOpen] = useState(false);
 
-  const { data: distribusiData, isLoading } = useDistribusiList({
+  const { data: distribusiData, isLoading, isError, refetch } = useDistribusiList({
     tahun_zakat_id: tahunZakatId,
-    page: currentPage,
-    limit: 20,
-  });
+    page: 1,
+    limit: 5000,
+  }, { enabled: !!tahunZakatId });
 
   const { data: kategoriData } = useKategoriMustahik();
   const kategoriList = kategoriData || [];
 
   const distribusiList = distribusiData?.data || [];
-  const totalCount = distribusiData?.totalCount || 0;
+
 
   // Filter by kategori (client-side for now)
-  const filteredList = kategoriFilter === 'semua'
-    ? distribusiList
-    : distribusiList.filter((d) => d.mustahik?.kategori_id === kategoriFilter);
+  const filteredList = distribusiList.filter((d) =>
+    (kategoriFilter === 'semua' || d.mustahik?.kategori_id === kategoriFilter) &&
+    (!dateFrom || d.tanggal_distribusi >= format(dateFrom, 'yyyy-MM-dd')) &&
+    (!dateTo || d.tanggal_distribusi <= format(dateTo, 'yyyy-MM-dd'))
+  );
 
   // Calculate summary per kategori
   const summaryByKategori = kategoriList.map((kategori) => {
@@ -72,7 +84,7 @@ export function LaporanDistribusi({ tahunZakatId }: LaporanDistribusiProps) {
       .filter((d) => d.jenis_distribusi === 'uang')
       .reduce((sum, d) => sum + (d.jumlah || 0), 0);
 
-    const count = distribusiKategori.length;
+    const count = new Set(distribusiKategori.map((item) => item.mustahik_id).filter(Boolean)).size;
 
     return {
       kategori: kategori.nama,
@@ -103,58 +115,16 @@ export function LaporanDistribusi({ tahunZakatId }: LaporanDistribusiProps) {
     exportDistribusiExcel(filteredList, summaryByKategori);
   };
 
-  const totalPages = Math.ceil(totalCount / 20);
 
   return (
     <div className="space-y-6">
-      {/* Summary Per Kategori */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Ringkasan Per Kategori Mustahik</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Kategori (Asnaf)</TableHead>
-                <TableHead className="text-right">Penerima</TableHead>
-                <TableHead className="text-right">Beras (kg)</TableHead>
-                <TableHead className="text-right">Uang (Rp)</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {summaryByKategori.map((summary, index) => (
-                <TableRow key={index}>
-                  <TableCell className="font-medium">{summary.kategori}</TableCell>
-                  <TableCell className="text-right">{summary.count}</TableCell>
-                  <TableCell className="text-right">{formatNumber(summary.totalBeras)}</TableCell>
-                  <TableCell className="text-right">{formatCurrency(summary.totalUang)}</TableCell>
-                </TableRow>
-              ))}
-              <TableRow className="font-bold bg-muted/50">
-                <TableCell>Total</TableCell>
-                <TableCell className="text-right">
-                  {summaryByKategori.reduce((sum, s) => sum + s.count, 0)}
-                </TableCell>
-                <TableCell className="text-right">
-                  {formatNumber(summaryByKategori.reduce((sum, s) => sum + s.totalBeras, 0))}
-                </TableCell>
-                <TableCell className="text-right">
-                  {formatCurrency(summaryByKategori.reduce((sum, s) => sum + s.totalUang, 0))}
-                </TableCell>
-              </TableRow>
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-
-      {/* Filters and Export */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Filter & Export</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex flex-col sm:flex-row gap-4">
+      {/* Detail Table */}
+      <section className="space-y-4">
+            <ReportToolbar><Popover open={filterOpen} onOpenChange={(open) => { setFilterOpen(open); if (open) { onFilterOpen(); setDraftFrom(dateFrom); setDraftTo(dateTo); setDraftKategori(kategoriFilter); } }}>
+              <PopoverTrigger asChild><Button variant="outline" className="h-9 w-full justify-between font-normal" aria-label="Filter distribusi"><span className="truncate">{tahunLabel}</span><Filter className="h-4 w-4" /></Button></PopoverTrigger>
+              <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] space-y-4">
+                <p className="font-medium">Filter distribusi</p><div className="space-y-2"><p className="text-sm font-medium">Tahun zakat</p>{tahunSelector}</div>
+          <div className="flex flex-col gap-4">
             {/* Date From */}
             <div className="flex-1">
               <label className="text-sm font-medium mb-2 block">Dari Tanggal</label>
@@ -164,18 +134,18 @@ export function LaporanDistribusi({ tahunZakatId }: LaporanDistribusiProps) {
                     variant="outline"
                     className={cn(
                       'w-full justify-start text-left font-normal',
-                      !dateFrom && 'text-muted-foreground'
+                      !draftFrom && 'text-muted-foreground'
                     )}
                   >
                     <CalendarIcon className="mr-2 h-4 w-4" />
-                    {dateFrom ? format(dateFrom, 'PPP', { locale: localeId }) : 'Pilih tanggal'}
+                    {draftFrom ? format(draftFrom, 'PPP', { locale: localeId }) : 'Pilih tanggal'}
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0">
                   <Calendar
                     mode="single"
-                    selected={dateFrom}
-                    onSelect={setDateFrom}
+                    selected={draftFrom}
+                    onSelect={setDraftFrom}
                     locale={localeId}
                     initialFocus
                   />
@@ -192,18 +162,18 @@ export function LaporanDistribusi({ tahunZakatId }: LaporanDistribusiProps) {
                     variant="outline"
                     className={cn(
                       'w-full justify-start text-left font-normal',
-                      !dateTo && 'text-muted-foreground'
+                      !draftTo && 'text-muted-foreground'
                     )}
                   >
                     <CalendarIcon className="mr-2 h-4 w-4" />
-                    {dateTo ? format(dateTo, 'PPP', { locale: localeId }) : 'Pilih tanggal'}
+                    {draftTo ? format(draftTo, 'PPP', { locale: localeId }) : 'Pilih tanggal'}
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0">
                   <Calendar
                     mode="single"
-                    selected={dateTo}
-                    onSelect={setDateTo}
+                    selected={draftTo}
+                    onSelect={setDraftTo}
                     locale={localeId}
                     initialFocus
                   />
@@ -214,7 +184,7 @@ export function LaporanDistribusi({ tahunZakatId }: LaporanDistribusiProps) {
             {/* Kategori Filter */}
             <div className="flex-1">
               <label className="text-sm font-medium mb-2 block">Kategori</label>
-              <Select value={kategoriFilter} onValueChange={setKategoriFilter}>
+              <Select value={draftKategori} onValueChange={setDraftKategori}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -230,118 +200,48 @@ export function LaporanDistribusi({ tahunZakatId }: LaporanDistribusiProps) {
             </div>
           </div>
 
-          <div className="flex gap-2">
-            <Button onClick={handleExportPDF} variant="outline">
-              <FileText className="mr-2 h-4 w-4" />
-              Export PDF
-            </Button>
-            <Button onClick={handleExportExcel} variant="outline">
-              <Download className="mr-2 h-4 w-4" />
-              Export Excel
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+                <Button variant="ghost" className="w-full" onClick={() => { setDraftFrom(undefined); setDraftTo(undefined); setDraftKategori('semua'); }}>Hapus filter</Button>
+                {draftFrom && draftTo && draftFrom > draftTo && <p className="text-sm text-destructive">Tanggal awal harus sebelum tanggal akhir.</p>}
+                <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setFilterOpen(false)}>Batal</Button><Button disabled={!!draftFrom && !!draftTo && draftFrom > draftTo} onClick={() => { onApplyTahun(); setDateFrom(draftFrom); setDateTo(draftTo); setKategoriFilter(draftKategori); setFilterOpen(false); }}>Terapkan</Button></div>
+              </PopoverContent>
+            </Popover></ReportToolbar>
+            <ReportExport info="Ringkasan stok untuk tahun zakat yang dipilih; tidak dipengaruhi filter tanggal dan kategori. Rincian distribusi dan ekspor mengikuti filter yang diterapkan." onPDF={handleExportPDF} onExcel={handleExportExcel} disabled={isLoading || isError || !tahunZakatId}><ReportViewButtons view={view} onChange={setView} /></ReportExport>
+      {!tahunZakatId && <p className="pt-4 text-sm text-muted-foreground">Pilih tahun zakat untuk melihat ringkasan.</p>}
+      {isError && <div role="alert" className="pt-4 text-sm">Laporan distribusi belum dapat dimuat. <Button variant="link" onClick={() => void refetch()}>Coba lagi</Button></div>}
+      {!isError && distribusiData && distribusiData.totalCount > distribusiData.data.length && <p role="status" className="pt-4 text-sm text-muted-foreground">Laporan dan ekspor hanya memuat {distribusiData.data.length} dari {distribusiData.totalCount} distribusi pada tahun ini.</p>}
+      {!isError && !!tahunZakatId && view === 'summary' && <div className="space-y-4 pt-4">
+        {!isLoading && <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Distribusi tercatat</CardTitle></CardHeader><CardContent><p className="text-2xl font-semibold">{filteredList.length}</p><p className="text-xs text-muted-foreground">Sesuai filter yang dipilih</p></CardContent></Card>
+          <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Menunggu</CardTitle></CardHeader><CardContent><p className="text-2xl font-semibold">{filteredList.filter(item => item.status === 'pending').length}</p><p className="text-xs text-muted-foreground">{formatNumber(filteredList.filter(item => item.status === 'pending' && item.jenis_distribusi === 'beras').reduce((sum, item) => sum + item.jumlah, 0))} kg / {formatCurrency(filteredList.filter(item => item.status === 'pending' && item.jenis_distribusi === 'uang').reduce((sum, item) => sum + item.jumlah, 0))}</p></CardContent></Card>
+          <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Selesai</CardTitle></CardHeader><CardContent><p className="text-2xl font-semibold">{filteredList.filter(item => item.status === 'selesai').length}</p><p className="text-xs text-muted-foreground">{formatNumber(filteredList.filter(item => item.status === 'selesai' && item.jenis_distribusi === 'beras').reduce((sum, item) => sum + item.jumlah, 0))} kg / {formatCurrency(filteredList.filter(item => item.status === 'selesai' && item.jenis_distribusi === 'uang').reduce((sum, item) => sum + item.jumlah, 0))}</p></CardContent></Card>
+          <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Penerima unik</CardTitle></CardHeader><CardContent><p className="text-2xl font-semibold">{new Set(filteredList.map(item => item.mustahik_id).filter(Boolean)).size}</p><p className="text-xs text-muted-foreground">Termasuk menunggu dan selesai</p></CardContent></Card>
+        </div>}
+        <div><h2 className="text-sm font-semibold">Stok zakat fitrah</h2><p className="mt-1 text-xs text-muted-foreground">Untuk seluruh periode tahun zakat yang dipilih; tidak mengikuti filter tanggal atau kategori. Distribusi menunggu belum mengurangi stok.</p></div>
+        <RingkasanStokDistribusi tahunZakatId={tahunZakatId} />
+      <section aria-label="Ringkasan distribusi per asnaf" className="space-y-3">
+        <div><h2 className="text-sm font-semibold">Distribusi per asnaf</h2><p className="mt-1 text-xs text-muted-foreground">Mencakup distribusi menunggu dan selesai sesuai filter.</p></div>
+        {isLoading ? <p className="text-sm text-muted-foreground">Memuat ringkasan...</p> : <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {summaryByKategori.map((item) => <Card key={item.kategori}>
+            <CardHeader className="pb-3"><CardTitle className="text-sm font-medium">{item.kategori}</CardTitle></CardHeader>
+            <CardContent><dl className="space-y-2 text-sm"><div className="flex justify-between gap-3"><dt className="text-muted-foreground">Jumlah penerima</dt><dd className="font-medium">{item.count}</dd></div><div className="flex justify-between gap-3"><dt className="text-muted-foreground">Beras (kg)</dt><dd className="font-medium">{formatNumber(item.totalBeras)}</dd></div><div className="flex justify-between gap-3"><dt className="text-muted-foreground">Uang (Rp)</dt><dd className="font-medium">{formatCurrency(item.totalUang)}</dd></div></dl></CardContent>
+          </Card>)}
+          <Card>
+            <CardHeader className="pb-3"><CardTitle className="text-sm font-medium">Total</CardTitle></CardHeader>
+            <CardContent><dl className="space-y-2 text-sm"><div className="flex justify-between gap-3"><dt className="text-muted-foreground">Jumlah penerima</dt><dd className="font-medium">{new Set(filteredList.filter((item) => kategoriList.some((kategori) => kategori.id === item.mustahik?.kategori_id)).map((item) => item.mustahik_id).filter(Boolean)).size}</dd></div><div className="flex justify-between gap-3"><dt className="text-muted-foreground">Beras (kg)</dt><dd className="font-medium">{formatNumber(summaryByKategori.reduce((total, item) => total + item.totalBeras, 0))}</dd></div><div className="flex justify-between gap-3"><dt className="text-muted-foreground">Uang (Rp)</dt><dd className="font-medium">{formatCurrency(summaryByKategori.reduce((total, item) => total + item.totalUang, 0))}</dd></div></dl></CardContent>
+          </Card>
+        </div>}
+      </section>
 
-      {/* Detail Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Detail Distribusi Per Mustahik</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Tanggal</TableHead>
-                <TableHead>Nama Mustahik</TableHead>
-                <TableHead>Kategori</TableHead>
-                <TableHead>Jenis</TableHead>
-                <TableHead className="text-right">Jumlah</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {isLoading ? (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8">
-                    Loading...
-                  </TableCell>
-                </TableRow>
-              ) : filteredList.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                    Tidak ada data distribusi
-                  </TableCell>
-                </TableRow>
-              ) : (
-                filteredList.map((distribusi) => (
-                  <TableRow key={distribusi.id}>
-                    <TableCell>
-                      {distribusi.tanggal_distribusi && !isNaN(new Date(distribusi.tanggal_distribusi).getTime())
-                        ? format(new Date(distribusi.tanggal_distribusi), 'dd MMM yyyy', { locale: localeId })
-                        : '-'}
-                    </TableCell>
-                    <TableCell className="font-medium">{distribusi.mustahik?.nama}</TableCell>
-                    <TableCell>
-                      <Badge variant="outline">
-                        {distribusi.mustahik?.kategori_mustahik?.nama}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={distribusi.jenis_distribusi === 'beras' ? 'default' : 'secondary'}>
-                        {distribusi.jenis_distribusi === 'beras' ? 'Beras' : 'Uang'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {distribusi.jenis_distribusi === 'beras'
-                        ? `${formatNumber(distribusi.jumlah)} kg`
-                        : formatCurrency(distribusi.jumlah)}
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        className={
-                          distribusi.status === 'selesai'
-                            ? 'bg-green-600'
-                            : 'bg-yellow-600 text-white'
-                        }
-                      >
-                        {distribusi.status === 'selesai' ? 'Selesai' : 'Pending'}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between mt-4">
-              <p className="text-sm text-muted-foreground">
-                Halaman {currentPage} dari {totalPages} ({totalCount} total)
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCurrentPage(currentPage - 1)}
-                  disabled={currentPage === 1}
-                >
-                  Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCurrentPage(currentPage + 1)}
-                  disabled={currentPage === totalPages}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      </div>}
+      {!isError && !!tahunZakatId && view === 'list' && <ReportDataTable<Distribusi> initialState={tableState} onStateChange={setTableState} pageKey="laporan-distribusi" isLoading={isLoading} rows={filteredList} getId={(row) => row.id} resetKey={`${tahunZakatId}:${dateFrom?.toISOString()}:${dateTo?.toISOString()}:${kategoriFilter}`} onOpen={user?.role === 'admin' || user?.role === 'petugas' ? (row) => navigate(`/distribusi/${row.id}`, { state: { origin: { label: 'Laporan Distribusi', to: '/laporan/distribusi', state: { laporanDistribusiContext: { tahunZakatId, dateFrom: dateFrom?.toISOString(), dateTo: dateTo?.toISOString(), kategoriFilter, view, tableState } } } } }) : undefined} columns={[
+        { key: 'tanggal', label: 'Tanggal', value: row => row.tanggal_distribusi, render: row => row.tanggal_distribusi ? format(new Date(`${row.tanggal_distribusi}T00:00:00`), 'dd MMM yyyy', { locale: localeId }) : '-' },
+        { key: 'nama', label: 'Nama Mustahik', value: row => row.mustahik?.nama ?? '' },
+        { key: 'kategori', label: 'Kategori', value: row => row.mustahik?.kategori_mustahik?.nama ?? '' },
+        { key: 'jenis', label: 'Jenis', value: row => row.jenis_distribusi, render: row => <Badge variant={row.jenis_distribusi === 'beras' ? 'default' : 'secondary'}>{row.jenis_distribusi === 'beras' ? 'Beras' : 'Uang'}</Badge> },
+        { key: 'jumlah', label: 'Jumlah', value: row => row.jumlah, render: row => row.jenis_distribusi === 'beras' ? `${formatNumber(row.jumlah)} kg` : formatCurrency(row.jumlah) },
+        { key: 'status', label: 'Status', value: row => row.status, render: row => row.status === 'selesai' ? 'Selesai' : 'Menunggu' },
+      ]} />}
+      </section>
     </div>
   );
 }

@@ -27,6 +27,7 @@ type AkunUang = 'kas' | 'bank';
 interface PemasukanUang {
   id: string;
   tahun_zakat_id: string;
+  identitas_snapshot?: { nama: string; alamat?: string | null; no_telp?: string | null } | null;
   muzakki_id: string | null;
   muzakki?: { id: string; nama_kk: string } | null;
   kategori: PemasukanUangKategori;
@@ -44,7 +45,8 @@ interface BuktiPemasukanUangProps {
   data: PemasukanUang;
 }
 
-export function BuktiPemasukanUang({ open, onOpenChange, data }: BuktiPemasukanUangProps) {
+export function BuktiPemasukanUang({ open, onOpenChange, data: sourceData }: BuktiPemasukanUangProps) {
+  const data = { ...sourceData, muzakki: sourceData.identitas_snapshot ? { id: sourceData.muzakki_id ?? '', nama_kk: sourceData.identitas_snapshot.nama } : sourceData.muzakki };
   const contentRef = useRef<HTMLDivElement>(null);
 
   const formatCurrency = (value: number) => {
@@ -243,6 +245,7 @@ export function BuktiPemasukanUang({ open, onOpenChange, data }: BuktiPemasukanU
     const filename = data.muzakki 
       ? `bukti-pemasukan-uang-${data.muzakki.nama_kk.replace(/\s+/g, '-')}.pdf`
       : `bukti-pemasukan-uang-${data.id.slice(0, 8)}.pdf`;
+    if (data.muzakki && !data.identitas_snapshot) { doc.setFontSize(6); doc.text('Identitas asli tidak tersedia; menggunakan profil terkini.', pageWidth / 2, pageHeight - 5, { align: 'center' }); }
     doc.save(filename);
   };
 
@@ -259,6 +262,7 @@ export function BuktiPemasukanUang({ open, onOpenChange, data }: BuktiPemasukanU
 
           {/* Print Content */}
           <ReceiptShell ref={contentRef} title="BUKTI PEMASUKAN UANG">
+            {data.muzakki && !data.identitas_snapshot && <p className="text-xs">Identitas asli tidak tersedia; menggunakan profil terkini.</p>}
 
             {/* Receipt Info */}
             <div className="text-xs space-y-1">

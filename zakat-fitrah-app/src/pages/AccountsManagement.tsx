@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { scrollWithinMain } from '@/lib/scrollWithinMain';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PageHeader } from '@/components/common/PageHeader';
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -42,7 +43,7 @@ function formatCurrency(value: number) {
   }).format(value);
 }
 
-export function AccountsManagement() {
+export function AccountsManagement({ initialAccountId, onReturnToTransaction, embedded = false }: { initialAccountId?: string | null; onReturnToTransaction?: () => void; embedded?: boolean }) {
   const accountsQuery = useAccountsList();
   const createAccount = useCreateAccount();
   const updateAccount = useUpdateAccount();
@@ -50,6 +51,7 @@ export function AccountsManagement() {
   const createManualLedgerEntry = useCreateManualLedgerEntry();
 
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
+  const ledgerRef = useRef<HTMLDivElement>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
   const [ledgerEntryType, setLedgerEntryType] = useState<AccountLedgerEntryType>('IN');
@@ -80,12 +82,19 @@ export function AccountsManagement() {
     () => accounts.find((account) => account.id === selectedAccountId) || null,
     [accounts, selectedAccountId]
   );
+  useEffect(() => {
+    if (!initialAccountId || accountsQuery.isLoading || accountsQuery.isError) return;
+    if (accounts.some(account => account.id === initialAccountId)) setSelectedAccountId(initialAccountId);
+  }, [initialAccountId, accounts, accountsQuery.isLoading, accountsQuery.isError]);
+  useEffect(() => {
+    if (initialAccountId && selectedAccountId === initialAccountId) scrollWithinMain(ledgerRef.current, embedded ? 56 : 0);
+  }, [initialAccountId, selectedAccountId, embedded]);
 
   const filteredLedger = useMemo(() => ledgerQuery.data?.data || [], [ledgerQuery.data]);
 
   const latestBalance = useMemo(() => {
     if (!filteredLedger.length) return 0;
-    return Number(filteredLedger[0].running_balance_after_rp || 0);
+    return Number(filteredLedger[0].saldo_hitung_rp || 0);
   }, [filteredLedger]);
 
   const handleOpenCreate = () => {
@@ -177,13 +186,14 @@ export function AccountsManagement() {
   if (isLoadingAccounts && accounts.length === 0) {
     return <LoadingSpinner text="Memuat rekening..." />;
   }
+  if (accountsQuery.isError && accounts.length === 0) {
+    return <div role="alert" className="space-y-2"><p>Daftar rekening belum dapat dimuat.</p><Button variant="outline" onClick={() => void accountsQuery.refetch()}>Coba lagi</Button></div>;
+  }
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Manajemen Rekening"
-        description="Kelola rekening kas/bank dan lihat ledger transaksi per rekening."
-      />
+      {!embedded && <PageHeader title="Manajemen Rekening" description="Kelola rekening kas/bank dan lihat ledger transaksi per rekening." />}
+      <p role="note" className="rounded-md border p-3 text-sm">Saldo dihitung dari mutasi yang tercatat. Entri beras lama dan transaksi yang belum tercatat perlu ditinjau sebelum saldo dianggap final.</p>
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
@@ -226,7 +236,7 @@ export function AccountsManagement() {
                       <TableCell className="capitalize">{accountType}</TableCell>
                       <TableCell>{accountNumber}</TableCell>
                       <TableCell className="text-right">
-                        {isSelected ? formatCurrency(latestBalance) : '-'}
+                        {isSelected ? ledgerQuery.isError ? 'Tidak tersedia' : isLoadingLedger ? 'Memuat...' : formatCurrency(latestBalance) : '-'}
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-2">
@@ -254,7 +264,7 @@ export function AccountsManagement() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card ref={ledgerRef}>
         <CardHeader className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <CardTitle>Detail Ledger</CardTitle>
           <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
@@ -271,6 +281,8 @@ export function AccountsManagement() {
           </Select>
         </CardHeader>
         <CardContent className="pt-0">
+          {onReturnToTransaction && <Button variant="link" className="mb-3 h-auto p-0" onClick={onReturnToTransaction}>Kembali ke penerimaan uang</Button>}
+          {initialAccountId && !accountsQuery.isLoading && !accountsQuery.isError && !accounts.some(account => account.id === initialAccountId) && <p role="alert" className="mb-3 text-sm text-muted-foreground">Rekening terkait tidak ditemukan atau tidak dapat diakses. Pilih rekening lain untuk melihat ledger.</p>}
           {!selectedAccount ? (
             <p className="text-sm text-muted-foreground">Pilih rekening untuk melihat ledger.</p>
           ) : (
@@ -317,7 +329,7 @@ export function AccountsManagement() {
                 </CardContent>
               </Card>
 
-              <AccountLedgerTable entries={filteredLedger} isLoading={isLoadingLedger} />
+              {ledgerQuery.isError ? <div role="alert">Ledger belum dapat dimuat. <Button variant="outline" onClick={() => void ledgerQuery.refetch()}>Coba lagi</Button></div> : <AccountLedgerTable entries={filteredLedger} isLoading={isLoadingLedger} />}
             </div>
           )}
         </CardContent>

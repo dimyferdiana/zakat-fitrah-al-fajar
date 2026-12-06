@@ -11,11 +11,12 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { TrendingUp } from 'lucide-react';
-import { useHakAmilMonthlyTrend } from '@/hooks/useHakAmil';
+import { useHakAmilMonthlyTrend, useHakAmilRangeTrend } from '@/hooks/useHakAmil';
 
 interface HakAmilTrendChartProps {
   tahunZakatId?: string;
   year?: number;
+  range?: { startDate: string; endDate: string; label: string };
 }
 
 const COLORS = {
@@ -82,9 +83,11 @@ const CustomTooltip = ({ active, payload, label }: any) => {
   );
 };
 
-export function HakAmilTrendChart({ tahunZakatId, year }: HakAmilTrendChartProps) {
+export function HakAmilTrendChart({ tahunZakatId, year, range }: HakAmilTrendChartProps) {
   const currentYear = year ?? new Date().getFullYear();
-  const { data: trendData, isLoading } = useHakAmilMonthlyTrend(tahunZakatId, currentYear);
+  const monthly = useHakAmilMonthlyTrend(tahunZakatId, range ? undefined : currentYear);
+  const ranged = useHakAmilRangeTrend(tahunZakatId, range?.startDate, range?.endDate);
+  const { data: trendData, isLoading, isError, refetch } = range ? ranged : monthly;
 
   return (
     <Card>
@@ -100,7 +103,7 @@ export function HakAmilTrendChart({ tahunZakatId, year }: HakAmilTrendChartProps
           <div className="flex items-center justify-center py-12">
             <p className="text-sm text-muted-foreground">Memuat data...</p>
           </div>
-        ) : !trendData || trendData.every((d) => d.total === 0) ? (
+        ) : isError ? <div role="alert">Tren belum dapat dimuat. <button className="underline" onClick={() => void refetch()}>Coba lagi</button></div> : !trendData || trendData.every((d) => d.total === 0 && d.beras_kg === 0) ? (
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <p className="text-sm text-muted-foreground">Belum ada data tren hak amil</p>
             <p className="text-xs text-muted-foreground mt-1">

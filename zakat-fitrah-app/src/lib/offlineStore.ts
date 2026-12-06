@@ -8,6 +8,8 @@ import type { PemasukanUang, PemasukanUangKategori, AkunUang } from '@/hooks/use
 import type { PemasukanBeras, PemasukanBerasKategori } from '@/hooks/usePemasukanBeras';
 import type { Distribusi } from '@/hooks/useDistribusi';
 import type { Mustahik, KategoriMustahik } from '@/hooks/useMustahik';
+import type { Contact } from '@/hooks/useContacts';
+import type { ZakatIntakeContextValue } from '@/lib/zakatIntakeContext';
 
 // ---------- Types ----------
 
@@ -27,6 +29,7 @@ export interface Muzakki {
   nama_kk: string;
   alamat: string;
   no_telp: string | null;
+  contact_id?: string | null;
 }
 
 export interface HakAmilConfig {
@@ -44,6 +47,7 @@ export interface HakAmilConfig {
 }
 
 export interface PembayaranZakat {
+  identitas_snapshot?: { nama: string; alamat?: string | null; no_telp?: string | null } | null;
   id: string;
   muzakki_id: string;
   muzakki: Muzakki;
@@ -442,14 +446,41 @@ function makeId(prefix: string) {
 class OfflineStore {
   tahunZakat: TahunZakat[] = [...TAHUN_ZAKAT_SEED];
   hakAmilConfigs: HakAmilConfig[] = [...HAK_AMIL_CONFIGS_SEED];
-  muzakki: Muzakki[] = [...MUZAKKI_SEED];
+  contacts: Contact[] = [
+    ...MUZAKKI_SEED.map(m => this.makeDemoContact(`demo-contact-${m.id}`, m.nama_kk, m.alamat, m.no_telp)),
+    ...MUSTAHIK_SEED.filter(m => !/^(Keluarga|Panitia)\b/i.test(m.nama)).map(m => this.makeDemoContact(`demo-contact-${m.id}`, m.nama, m.alamat, m.no_telp)),
+  ];
+  muzakki: Muzakki[] = MUZAKKI_SEED.map(m => ({ ...m, contact_id: `demo-contact-${m.id}` }));
   pembayaran: PembayaranZakat[] = [...PEMBAYARAN_BERAS, ...PEMBAYARAN_UANG];
   pemasukanUang: PemasukanUang[] = [...PEMASUKAN_UANG_SEED];
   pemasukanBeras: PemasukanBeras[] = [...PEMASUKAN_BERAS_SEED];
   distribusi: Distribusi[] = [...DISTRIBUSI_SEED];
-  mustahik: Mustahik[] = [...MUSTAHIK_SEED];
+  mustahik: Mustahik[] = MUSTAHIK_SEED.map(m => ({ ...m, contact_id: /^(Keluarga|Panitia)\b/i.test(m.nama) ? null : `demo-contact-${m.id}` }));
   kategoriMustahik: KategoriMustahik[] = [...KATEGORI_MUSTAHIK_SEED];
   transactionTags: TransactionTag[] = [...TRANSACTION_TAGS_SEED];
+
+  private makeDemoContact(id: string, full_name: string, address: string | null, phone: string | null): Contact {
+    return { id, full_name, address, phone, rt: null, rw: null, nik: null, gender: null, birth_date: null, notes: null, active: true, version: 1 };
+  }
+  requireContact(id: string | null | undefined): Contact {
+    const contact = this.contacts.find(c => c.id === id && c.active);
+    if (!contact) throw new Error('Pilih Kontak demo yang aktif.');
+    return contact;
+  }
+  requirePayer(id: string | null | undefined, required: boolean): Muzakki | null {
+    if (!id && !required) return null;
+    const person = this.muzakki.find(m => m.id === id);
+    if (!person) throw new Error('Pilih Kontak pembayar yang aktif.');
+    this.requireContact(person.contact_id);
+    return person;
+  }
+  private validateContext(context: ZakatIntakeContextValue | null | undefined, person: Muzakki | null, category: string): ZakatIntakeContextValue | null {
+    if (!context) return null;
+    if (!category.startsWith('zakat_fitrah_') || !person || !Number.isInteger(context.jumlah_jiwa) || context.jumlah_jiwa < 1 || context.jumlah_jiwa > 10000 || !['diri_sendiri', 'keluarga'].includes(context.cakupan) || (context.cakupan === 'diri_sendiri' && context.jumlah_jiwa !== 1) || !Array.isArray(context.anggota) || context.anggota.length > context.jumlah_jiwa || context.anggota.some(name => !name.trim() || name.length > 200)) throw new Error('Konteks zakat tidak valid.');
+    const payer = this.requireContact(person.contact_id);
+    const responsible = this.requireContact(context.penanggung_jawab_contact_id || payer.id);
+    return { ...context, pembayar_contact_id: payer.id, penanggung_jawab_contact_id: responsible.id };
+  }
 
   // ---- Hak Amil Config ----
   getHakAmilConfigs(): HakAmilConfig[] {
@@ -513,7 +544,11 @@ class OfflineStore {
     return this.muzakki.find((m) => m.id === id);
   }
   addMuzakki(input: Omit<Muzakki, 'id'>): Muzakki {
-    const item: Muzakki = { ...input, id: makeId('mzk') };
+    let contact = input.contact_id ? this.requireContact(input.contact_id) : null;
+    if (!contact) { if (!input.nama_kk.trim()) throw new Error('Nama Kontak wajib diisi.'); if (this.contacts.some(c => c.full_name.toLowerCase() === input.nama_kk.trim().toLowerCase())) throw new Error('Nama sudah ada. Pilih atau tinjau Kontak yang sesuai.'); contact = this.makeDemoContact(makeId('contact'), input.nama_kk.trim(), input.alamat || null, input.no_telp); this.contacts = [...this.contacts, contact]; }
+    const existing = this.muzakki.find(m => m.contact_id === contact!.id);
+    if (existing) return existing;
+    const item: Muzakki = { ...input, nama_kk: contact.full_name, alamat: contact.address ?? '', no_telp: contact.phone, contact_id: contact.id, id: makeId('mzk') };
     this.muzakki = [...this.muzakki, item];
     return item;
   }
@@ -550,14 +585,13 @@ class OfflineStore {
     return { data: items, count };
   }
   addPembayaran(input: Omit<PembayaranZakat, 'id' | 'created_at' | 'updated_at' | 'muzakki'>): PembayaranZakat {
-    let mzk = this.muzakki.find((m) => m.id === input.muzakki_id);
-    if (!mzk) {
-      mzk = { id: input.muzakki_id, nama_kk: 'Unknown', alamat: '', no_telp: null };
-    }
+    const mzk = this.requirePayer(input.muzakki_id, true)!;
+    if (!this.tahunZakat.some(year => year.id === input.tahun_zakat_id) || !Number.isInteger(input.jumlah_jiwa) || input.jumlah_jiwa < 1) throw new Error('Tahun atau jumlah jiwa tidak valid.');
     const item: PembayaranZakat = {
       ...input,
       id: makeId('pbr'),
       muzakki: mzk,
+      identitas_snapshot: { nama: mzk.nama_kk, alamat: mzk.alamat, no_telp: mzk.no_telp },
       tag_id: input.tag_id ?? 'tag-umum',
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -566,7 +600,11 @@ class OfflineStore {
     return item;
   }
   updatePembayaran(id: string, input: Partial<PembayaranZakat>): PembayaranZakat {
-    this.pembayaran = this.pembayaran.map((p) => p.id === id ? { ...p, ...input, updated_at: new Date().toISOString() } : p);
+    const previous = this.pembayaran.find(p => p.id === id);
+    if (!previous) throw new Error('Pembayaran tidak ditemukan.');
+    if (input.muzakki_id !== undefined && input.muzakki_id !== previous.muzakki_id) this.requirePayer(input.muzakki_id, true);
+    const payer = input.muzakki_id !== undefined && input.muzakki_id !== previous.muzakki_id ? this.requirePayer(input.muzakki_id, true) : null;
+    this.pembayaran = this.pembayaran.map((p) => p.id === id ? { ...p, ...input, identitas_snapshot: payer ? { nama: payer.nama_kk, alamat: payer.alamat, no_telp: payer.no_telp } : p.identitas_snapshot, updated_at: new Date().toISOString() } : p);
     return this.pembayaran.find((p) => p.id === id)!;
   }
   deletePembayaran(id: string) {
@@ -576,6 +614,15 @@ class OfflineStore {
   // ---- Pemasukan Uang ----
   getPemasukanUangList(params: {
     tahunZakatId?: string;
+    years?: string[];
+    categories?: string[];
+    accounts?: string[];
+    tags?: string[];
+    search?: string;
+    muzakkiId?: string;
+    tagId?: string;
+    dateFrom?: Date;
+    dateTo?: Date;
     kategori?: string;
     akun?: string;
     page?: number;
@@ -583,22 +630,39 @@ class OfflineStore {
   }): { data: PemasukanUang[]; count: number } {
     let items = [...this.pemasukanUang];
     if (params.tahunZakatId) items = items.filter((p) => p.tahun_zakat_id === params.tahunZakatId);
+    if (params.muzakkiId) items = items.filter(p => p.muzakki_id === params.muzakkiId);
+    if (params.years?.length) items = items.filter(p => params.years!.includes(p.tahun_zakat_id));
+    if (params.categories?.length) items = items.filter(p => params.categories!.includes(p.kategori));
+    if (params.accounts?.length) items = items.filter(p => params.accounts!.includes(p.akun));
+    if (params.tags?.length) items = items.filter(p => !!p.tag_id && params.tags!.includes(p.tag_id));
+    if (params.search?.trim()) { const search = params.search.trim().toLocaleLowerCase(); items = items.filter(p => (p.muzakki?.nama_kk ?? '').toLocaleLowerCase().includes(search) || (p.catatan ?? '').toLocaleLowerCase().includes(search)); }
+    if (params.tagId) items = items.filter(p => p.tag_id === params.tagId);
+    if (params.dateFrom) items = items.filter(p => p.tanggal >= params.dateFrom!.toISOString().slice(0, 10));
+    if (params.dateTo) items = items.filter(p => p.tanggal <= params.dateTo!.toISOString().slice(0, 10));
     if (params.kategori && params.kategori !== 'semua') items = items.filter((p) => p.kategori === params.kategori);
     if (params.akun && params.akun !== 'semua') items = items.filter((p) => p.akun === params.akun);
-    items.sort((a, b) => b.tanggal.localeCompare(a.tanggal));
+    items.sort((a, b) => b.tanggal.localeCompare(a.tanggal) || b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
     const count = items.length;
     const page = params.page ?? 1;
     const pageSize = params.pageSize ?? 20;
     return { data: items.slice((page - 1) * pageSize, page * pageSize), count };
   }
-  addPemasukanUang(input: { tahun_zakat_id: string; muzakki_id?: string; kategori: PemasukanUangKategori; akun: AkunUang; jumlah_uang_rp: number; tanggal: string; catatan?: string; tag_id?: string | null }): PemasukanUang {
-    const mzk = input.muzakki_id ? this.muzakki.find((m) => m.id === input.muzakki_id) : null;
-    const item: PemasukanUang = { id: makeId('pu'), tahun_zakat_id: input.tahun_zakat_id, muzakki_id: input.muzakki_id ?? null, muzakki: mzk ? { id: mzk.id, nama_kk: mzk.nama_kk } : null, kategori: input.kategori, akun: input.akun, jumlah_uang_rp: input.jumlah_uang_rp, tanggal: input.tanggal, catatan: input.catatan ?? null, tag_id: input.tag_id ?? 'tag-umum', created_by: 'mock-admin-001', created_at: new Date().toISOString() };
+  addPemasukanUang(input: { tahun_zakat_id: string; muzakki_id?: string; kategori: PemasukanUangKategori; akun: AkunUang; jumlah_uang_rp: number; tanggal: string; catatan?: string; tag_id?: string | null; konteks_zakat?: ZakatIntakeContextValue | null }): PemasukanUang {
+    if (!this.tahunZakat.some(year => year.id === input.tahun_zakat_id) || !Number.isFinite(input.jumlah_uang_rp) || input.jumlah_uang_rp <= 0) throw new Error('Tahun atau nominal tidak valid.');
+    const mzk = this.requirePayer(input.muzakki_id, ['zakat_fitrah_uang', 'maal_penghasilan_uang'].includes(input.kategori));
+    const item: PemasukanUang = { id: makeId('pu'), tahun_zakat_id: input.tahun_zakat_id, muzakki_id: input.muzakki_id ?? null, muzakki: mzk ? { id: mzk.id, nama_kk: mzk.nama_kk } : null, kategori: input.kategori, akun: input.akun, jumlah_uang_rp: input.jumlah_uang_rp, tanggal: input.tanggal, catatan: input.catatan ?? null, tag_id: input.tag_id ?? 'tag-umum', konteks_zakat: this.validateContext(input.konteks_zakat, mzk, input.kategori), created_by: 'mock-admin-001', created_at: new Date().toISOString() };
+    item.identitas_snapshot = mzk ? { nama: mzk.nama_kk, alamat: mzk.alamat, no_telp: mzk.no_telp } : null;
     this.pemasukanUang = [...this.pemasukanUang, item];
     return item;
   }
   updatePemasukanUang(id: string, input: Partial<PemasukanUang>): PemasukanUang {
-    this.pemasukanUang = this.pemasukanUang.map((p) => p.id === id ? { ...p, ...input, updated_at: new Date().toISOString() } : p);
+    const previous = this.pemasukanUang.find(p => p.id === id);
+    if (!previous) throw new Error('Pemasukan tidak ditemukan.');
+    const category = input.kategori ?? previous.kategori, payer = input.muzakki_id === undefined ? previous.muzakki_id : input.muzakki_id;
+    if (payer !== previous.muzakki_id || category !== previous.kategori) this.requirePayer(payer, ['zakat_fitrah_uang', 'maal_penghasilan_uang'].includes(category));
+    if (input.konteks_zakat && (payer !== previous.muzakki_id || category !== previous.kategori || JSON.stringify(input.konteks_zakat) !== JSON.stringify(previous.konteks_zakat))) input.konteks_zakat = this.validateContext(input.konteks_zakat, this.requirePayer(payer, true), category);
+    const newPayer = payer !== previous.muzakki_id ? this.requirePayer(payer, false) : null;
+    this.pemasukanUang = this.pemasukanUang.map((p) => p.id === id ? { ...p, ...input, identitas_snapshot: payer !== p.muzakki_id ? newPayer ? { nama: newPayer.nama_kk, alamat: newPayer.alamat, no_telp: newPayer.no_telp } : null : p.identitas_snapshot, updated_at: new Date().toISOString() } : p);
     return this.pemasukanUang.find((p) => p.id === id)!;
   }
   deletePemasukanUang(id: string) {
@@ -608,27 +672,51 @@ class OfflineStore {
   // ---- Pemasukan Beras ----
   getPemasukanBerasList(params: {
     tahunZakatId?: string;
+    years?: string[];
+    categories?: string[];
+    tags?: string[];
+    search?: string;
+    muzakkiId?: string;
+    tagId?: string;
+    dateFrom?: Date;
+    dateTo?: Date;
     kategori?: string;
     page?: number;
     pageSize?: number;
   }): { data: PemasukanBeras[]; count: number } {
     let items = [...this.pemasukanBeras];
     if (params.tahunZakatId) items = items.filter((p) => p.tahun_zakat_id === params.tahunZakatId);
+    if (params.muzakkiId) items = items.filter(p => p.muzakki_id === params.muzakkiId);
+    if (params.years?.length) items = items.filter(p => params.years!.includes(p.tahun_zakat_id));
+    if (params.categories?.length) items = items.filter(p => params.categories!.includes(p.kategori));
+    if (params.tags?.length) items = items.filter(p => !!p.tag_id && params.tags!.includes(p.tag_id));
+    if (params.search?.trim()) { const term = params.search.trim().toLocaleLowerCase(); items = items.filter(p => (p.muzakki?.nama_kk ?? '').toLocaleLowerCase().includes(term) || (p.catatan ?? '').toLocaleLowerCase().includes(term)); }
+    if (params.tagId) items = items.filter(p => p.tag_id === params.tagId);
+    if (params.dateFrom) items = items.filter(p => p.tanggal >= params.dateFrom!.toISOString().slice(0, 10));
+    if (params.dateTo) items = items.filter(p => p.tanggal <= params.dateTo!.toISOString().slice(0, 10));
     if (params.kategori && params.kategori !== 'semua') items = items.filter((p) => p.kategori === params.kategori);
-    items.sort((a, b) => b.tanggal.localeCompare(a.tanggal));
+    items.sort((a, b) => b.tanggal.localeCompare(a.tanggal) || b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
     const count = items.length;
     const page = params.page ?? 1;
     const pageSize = params.pageSize ?? 20;
     return { data: items.slice((page - 1) * pageSize, page * pageSize), count };
   }
-  addPemasukanBeras(input: { tahun_zakat_id: string; muzakki_id?: string; kategori: PemasukanBerasKategori; jumlah_beras_kg: number; tanggal: string; catatan?: string; tag_id?: string | null }): PemasukanBeras {
-    const mzk = input.muzakki_id ? this.muzakki.find((m) => m.id === input.muzakki_id) : null;
-    const item: PemasukanBeras = { id: makeId('pmbr'), tahun_zakat_id: input.tahun_zakat_id, muzakki_id: input.muzakki_id ?? null, muzakki: mzk ? { id: mzk.id, nama_kk: mzk.nama_kk } : null, kategori: input.kategori, jumlah_beras_kg: input.jumlah_beras_kg, tanggal: input.tanggal, catatan: input.catatan ?? null, tag_id: input.tag_id ?? 'tag-umum', created_by: 'mock-admin-001', created_at: new Date().toISOString() };
+  addPemasukanBeras(input: { tahun_zakat_id: string; muzakki_id?: string; kategori: PemasukanBerasKategori; jumlah_beras_kg: number; tanggal: string; catatan?: string; tag_id?: string | null; konteks_zakat?: ZakatIntakeContextValue | null }): PemasukanBeras {
+    if (!this.tahunZakat.some(year => year.id === input.tahun_zakat_id) || !Number.isFinite(input.jumlah_beras_kg) || input.jumlah_beras_kg <= 0) throw new Error('Tahun atau jumlah beras tidak valid.');
+    const mzk = this.requirePayer(input.muzakki_id, ['zakat_fitrah_beras', 'maal_beras'].includes(input.kategori));
+    const item: PemasukanBeras = { id: makeId('pmbr'), tahun_zakat_id: input.tahun_zakat_id, muzakki_id: input.muzakki_id ?? null, muzakki: mzk ? { id: mzk.id, nama_kk: mzk.nama_kk } : null, kategori: input.kategori, jumlah_beras_kg: input.jumlah_beras_kg, tanggal: input.tanggal, catatan: input.catatan ?? null, tag_id: input.tag_id ?? 'tag-umum', konteks_zakat: this.validateContext(input.konteks_zakat, mzk, input.kategori), created_by: 'mock-admin-001', created_at: new Date().toISOString() };
+    item.identitas_snapshot = mzk ? { nama: mzk.nama_kk, alamat: mzk.alamat, no_telp: mzk.no_telp } : null;
     this.pemasukanBeras = [...this.pemasukanBeras, item];
     return item;
   }
   updatePemasukanBeras(id: string, input: Partial<PemasukanBeras>): PemasukanBeras {
-    this.pemasukanBeras = this.pemasukanBeras.map((p) => p.id === id ? { ...p, ...input } : p);
+    const previous = this.pemasukanBeras.find(p => p.id === id);
+    if (!previous) throw new Error('Pemasukan tidak ditemukan.');
+    const category = input.kategori ?? previous.kategori, payer = input.muzakki_id === undefined ? previous.muzakki_id : input.muzakki_id;
+    if (payer !== previous.muzakki_id || category !== previous.kategori) this.requirePayer(payer, ['zakat_fitrah_beras', 'maal_beras'].includes(category));
+    if (input.konteks_zakat && (payer !== previous.muzakki_id || category !== previous.kategori || JSON.stringify(input.konteks_zakat) !== JSON.stringify(previous.konteks_zakat))) input.konteks_zakat = this.validateContext(input.konteks_zakat, this.requirePayer(payer, true), category);
+    const newPayer = payer !== previous.muzakki_id ? this.requirePayer(payer, false) : null;
+    this.pemasukanBeras = this.pemasukanBeras.map((p) => p.id === id ? { ...p, ...input, identitas_snapshot: payer !== p.muzakki_id ? newPayer ? { nama: newPayer.nama_kk, alamat: newPayer.alamat, no_telp: newPayer.no_telp } : null : p.identitas_snapshot } : p);
     return this.pemasukanBeras.find((p) => p.id === id)!;
   }
   deletePemasukanBeras(id: string) {
@@ -639,13 +727,17 @@ class OfflineStore {
   getMustahikList(params: {
     search?: string;
     kategori_id?: string;
+    kategori_ids?: string[];
+    statuses?: ('aktif' | 'non-aktif')[];
     status?: 'aktif' | 'non-aktif' | 'semua';
     page?: number;
     limit?: number;
   }): { data: Mustahik[]; count: number } {
     let items = [...this.mustahik];
-    if (params.status === 'aktif') items = items.filter((m) => m.is_active);
-    if (params.status === 'non-aktif') items = items.filter((m) => !m.is_active);
+    if (params.statuses?.length === 1) items = items.filter(m => m.is_active === (params.statuses?.[0] === 'aktif'));
+    if (params.kategori_ids?.length) items = items.filter(m => params.kategori_ids?.includes(m.kategori_id));
+    if (!params.statuses && params.status === 'aktif') items = items.filter((m) => m.is_active);
+    if (!params.statuses && params.status === 'non-aktif') items = items.filter((m) => !m.is_active);
     if (params.kategori_id) items = items.filter((m) => m.kategori_id === params.kategori_id);
     if (params.search) {
       const q = params.search.toLowerCase();
@@ -661,12 +753,18 @@ class OfflineStore {
     return this.mustahik.find((m) => m.id === id);
   }
   addMustahik(input: Omit<Mustahik, 'id' | 'created_at' | 'updated_at' | 'kategori_mustahik' | 'has_received'>): Mustahik {
+    const contact = this.requireContact(input.contact_id);
+    if (this.mustahik.some(m => m.contact_id === contact.id)) throw new Error('Kontak sudah memiliki hubungan mustahik.');
+    if (!Number.isInteger(input.jumlah_anggota) || input.jumlah_anggota < 1 || !this.kategoriMustahik.some(k => k.id === input.kategori_id)) throw new Error('Kategori dan jumlah anggota tidak valid.');
     const kat = this.kategoriMustahik.find((k) => k.id === input.kategori_id);
-    const item: Mustahik = { ...input, id: makeId('mth'), created_at: new Date().toISOString(), updated_at: new Date().toISOString(), kategori_mustahik: kat };
+    const item: Mustahik = { ...input, nama: contact.full_name, alamat: contact.address ?? '', no_telp: contact.phone, id: makeId('mth'), created_at: new Date().toISOString(), updated_at: new Date().toISOString(), kategori_mustahik: kat };
     this.mustahik = [...this.mustahik, item];
     return item;
   }
   updateMustahik(id: string, input: Partial<Mustahik>): Mustahik {
+    const previous = this.mustahik.find(m => m.id === id);
+    if (!previous) throw new Error('Mustahik tidak ditemukan.');
+    if (input.contact_id !== undefined && input.contact_id !== previous.contact_id) throw new Error('Gunakan peninjauan Kontak untuk mengubah hubungan.');
     this.mustahik = this.mustahik.map((m) => m.id === id ? { ...m, ...input, updated_at: new Date().toISOString() } : m);
     return this.mustahik.find((m) => m.id === id)!;
   }
@@ -700,6 +798,7 @@ class OfflineStore {
   // ---- Distribusi ----
   getDistribusiList(params: {
     tahun_zakat_id?: string;
+    jenisFilters?: string[]; statusFilters?: string[]; tagIds?: string[];
     jenis_distribusi?: string;
     status?: string;
     page?: number;
@@ -709,6 +808,9 @@ class OfflineStore {
     if (params.tahun_zakat_id) items = items.filter((d) => d.tahun_zakat_id === params.tahun_zakat_id);
     if (params.jenis_distribusi && params.jenis_distribusi !== 'semua') items = items.filter((d) => d.jenis_distribusi === params.jenis_distribusi);
     if (params.status && params.status !== 'semua') items = items.filter((d) => d.status === params.status);
+    if (params.jenisFilters?.length) items = items.filter(d => params.jenisFilters!.includes(d.jenis_distribusi));
+    if (params.statusFilters?.length) items = items.filter(d => params.statusFilters!.includes(d.status));
+    if (params.tagIds?.length) items = items.filter(d => !!d.tag_id && params.tagIds!.includes(d.tag_id));
     items.sort((a, b) => b.tanggal_distribusi.localeCompare(a.tanggal_distribusi));
     const count = items.length;
     const page = params.page ?? 1;
@@ -719,8 +821,8 @@ class OfflineStore {
     return this.distribusi.find((d) => d.id === id);
   }
   getStokSummary(tahunZakatId: string) {
-    const pemasukanBeras = this.pemasukanBeras.filter((p) => p.tahun_zakat_id === tahunZakatId).reduce((s, p) => s + p.jumlah_beras_kg, 0);
-    const pemasukanUang = this.pemasukanUang.filter((p) => p.tahun_zakat_id === tahunZakatId).reduce((s, p) => s + p.jumlah_uang_rp, 0);
+    const pemasukanBeras = this.pemasukanBeras.filter((p) => p.tahun_zakat_id === tahunZakatId && p.kategori === 'zakat_fitrah_beras').reduce((s, p) => s + p.jumlah_beras_kg, 0);
+    const pemasukanUang = this.pemasukanUang.filter((p) => p.tahun_zakat_id === tahunZakatId && p.kategori === 'zakat_fitrah_uang').reduce((s, p) => s + p.jumlah_uang_rp, 0);
     const pembayaranBeras = this.pembayaran.filter((p) => p.tahun_zakat_id === tahunZakatId && p.jenis_zakat === 'beras').reduce((s, p) => s + (p.jumlah_beras_kg ?? 0), 0);
     const pembayaranUang = this.pembayaran.filter((p) => p.tahun_zakat_id === tahunZakatId && p.jenis_zakat === 'uang').reduce((s, p) => s + (p.jumlah_uang_rp ?? 0), 0);
     const distBeras = this.distribusi.filter((d) => d.tahun_zakat_id === tahunZakatId && d.jenis_distribusi === 'beras' && d.status === 'selesai').reduce((s, d) => s + d.jumlah, 0);
@@ -731,12 +833,27 @@ class OfflineStore {
   }
   addDistribusi(input: Omit<Distribusi, 'id' | 'created_at' | 'updated_at' | 'mustahik' | 'tahun_zakat'> & { tag_id?: string | null }): Distribusi {
     const mth = this.mustahik.find((m) => m.id === input.mustahik_id);
+    if (!mth?.is_active) throw new Error('Penerima harus aktif dan terhubung ke Kontak aktif.');
+    this.requireContact(mth.contact_id);
     const tz = this.tahunZakat.find((t) => t.id === input.tahun_zakat_id);
+    if (!tz) throw new Error('Tahun zakat tidak ditemukan.');
+    if (this.distribusi.some(d => d.mustahik_id === mth.id && d.tahun_zakat_id === tz.id && (d.status === 'pending' || d.status === 'selesai'))) throw new Error('Mustahik ini sudah menerima zakat fitrah di tahun ini.');
+    if (!Number.isFinite(input.jumlah) || input.jumlah <= 0) throw new Error('Jumlah distribusi tidak valid.');
+    const stock = this.getStokSummary(tz.id); const remaining = input.jenis_distribusi === 'beras' ? stock.sisa_beras : stock.sisa_uang;
+    if (input.jumlah > remaining) throw new Error('Stok tidak mencukupi.');
     const item: Distribusi = { ...input, id: makeId('dst'), tag_id: input.tag_id ?? 'tag-umum', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), mustahik: mth ? { id: mth.id, nama: mth.nama, alamat: mth.alamat, kategori_mustahik: mth.kategori_mustahik ? { nama: mth.kategori_mustahik.nama } : undefined } : undefined, tahun_zakat: tz ? { tahun_hijriah: tz.tahun_hijriah, tahun_masehi: tz.tahun_masehi } : undefined };
+    item.identitas_snapshot = { nama: mth.nama, alamat: mth.alamat, jumlah_anggota: mth.jumlah_anggota };
     this.distribusi = [...this.distribusi, item];
     return item;
   }
   updateDistribusiStatus(id: string, status: 'pending' | 'selesai'): Distribusi {
+    const current = this.distribusi.find(d => d.id === id);
+    if (!current) throw new Error('Distribusi tidak ditemukan.');
+    if (status === 'selesai' && current.status !== 'selesai') {
+      const stock = this.getStokSummary(current.tahun_zakat_id);
+      const available = current.jenis_distribusi === 'beras' ? stock.sisa_beras : stock.sisa_uang;
+      if (current.jumlah > available) throw new Error('Stok zakat tidak mencukupi untuk menyelesaikan distribusi.');
+    }
     this.distribusi = this.distribusi.map((d) => d.id === id ? { ...d, status, updated_at: new Date().toISOString() } : d);
     return this.distribusi.find((d) => d.id === id)!;
   }

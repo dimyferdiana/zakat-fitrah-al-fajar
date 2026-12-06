@@ -328,11 +328,13 @@ export function generateQurbanShareReceiptPDF(data: QurbanShareReceiptData): jsP
   pdf.setFontSize(10)
 
   const row = (label: string, value: string) => {
-    pdf.setFont('Helvetica', 'normal')
-    pdf.text(label, leftX, y)
     pdf.setFont('Helvetica', 'bold')
     const maxW = pageWidth - MARGIN - valueX - 5
     const lines = pdf.splitTextToSize(': ' + value, maxW)
+    if (y + ROW_GAP + lines.length * LINE_HEIGHT > pageHeight - MARGIN) { pdf.addPage(); y = MARGIN }
+    pdf.setFont('Helvetica', 'normal')
+    pdf.text(label, leftX, y)
+    pdf.setFont('Helvetica', 'bold')
     pdf.text(lines, valueX, y)
     y += ROW_GAP + lines.length * LINE_HEIGHT
   }
@@ -342,10 +344,21 @@ export function generateQurbanShareReceiptPDF(data: QurbanShareReceiptData): jsP
   row('Jenis Hewan', getJenisLabel(animal.jenis))
   row('Sumber Hewan', getSumberHewanLabel(animal.sumber_hewan))
   row('Peserta ke-', String(share.urutan))
-  row('Nama Peserta', share.muzakki.nama_kk)
+  if (share.identitas_snapshot?.nama) {
+    row('Nama saat dicatat', share.identitas_snapshot.nama)
+    if (share.identitas_snapshot.nama !== share.muzakki.nama_kk) row('Nama Kontak saat ini', share.muzakki.nama_kk)
+  } else {
+    row('Nama saat ini', share.muzakki.nama_kk)
+    row('Identitas historis', 'Tidak tersedia pada sumber')
+  }
+  if (share.context_snapshot?.registrant?.nama) row('Pendaftar saat dicatat', share.context_snapshot.registrant.nama)
+  if (share.context_snapshot?.payer?.nama) row('Pembayar saat dicatat', share.context_snapshot.payer.nama)
+  if (share.context_snapshot?.representative?.nama) row('Perwakilan saat dicatat', share.context_snapshot.representative.nama)
+  if (share.legacy_source_context?.source_name) row('Nama sumber arsip', share.legacy_source_context.source_name)
   row('Nominal', formatCurrencyPdf(share.nominal))
 
   // Status Pembayaran — colored text
+  if (y + ROW_GAP + LINE_HEIGHT > pageHeight - MARGIN) { pdf.addPage(); y = MARGIN }
   pdf.setFont('Helvetica', 'normal')
   pdf.text('Status Pembayaran', leftX, y)
 
@@ -371,6 +384,7 @@ export function generateQurbanShareReceiptPDF(data: QurbanShareReceiptData): jsP
   row('Tanggal Cetak', tanggalCetak)
 
   y += SECTION_GAP
+  if (y + 35 > pageHeight - MARGIN) { pdf.addPage(); y = MARGIN }
 
   // ── FOOTER / SIGNATURE ──────────────────────────────────────────────────────
   const stampW = 39.7

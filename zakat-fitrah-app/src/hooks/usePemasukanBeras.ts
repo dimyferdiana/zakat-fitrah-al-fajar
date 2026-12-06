@@ -3,12 +3,12 @@ import { supabase } from '@/lib/supabase';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { toast } from 'sonner';
 import {
-  createHakAmilSnapshot,
   fetchBasisModeForTahun,
   mapKategoriToHakAmil,
   upsertHakAmilSnapshot,
 } from '@/lib/hakAmilSnapshot';
 import { offlineStore } from '@/lib/offlineStore';
+import type { ZakatIntakeContextValue } from '@/lib/zakatIntakeContext';
 
 const financeClient = supabase as unknown as SupabaseClient;
 const OFFLINE_MODE = import.meta.env.VITE_OFFLINE_MODE === 'true';
@@ -20,6 +20,8 @@ export type PemasukanBerasKategori =
   | 'maal_beras';
 
 export interface PemasukanBeras {
+  identitas_snapshot?: { nama: string; alamat?: string | null; no_telp?: string | null } | null;
+  konteks_zakat?: ZakatIntakeContextValue | null;
   id: string;
   tahun_zakat_id: string;
   muzakki_id: string | null;
@@ -36,7 +38,14 @@ export interface PemasukanBeras {
 }
 
 export interface PemasukanBerasListParams {
+  sortBy?: string; sortOrder?: 'asc' | 'desc';
   tahunZakatId?: string;
+  allYears?: boolean;
+  muzakkiId?: string;
+  years?: string[];
+  categories?: PemasukanBerasKategori[];
+  tags?: string[];
+  search?: string;
   kategori?: PemasukanBerasKategori | 'semua';
   tagId?: string;
   dateFrom?: Date;
@@ -45,7 +54,8 @@ export interface PemasukanBerasListParams {
   pageSize?: number;
 }
 
-interface CreatePemasukanInput {
+export interface CreatePemasukanInput {
+  konteks_zakat?: ZakatIntakeContextValue | null;
   tahun_zakat_id: string;
   muzakki_id?: string;
   kategori: PemasukanBerasKategori;
@@ -55,113 +65,20 @@ interface CreatePemasukanInput {
   tag_id?: string | null;
 }
 
-const DEFAULT_KAS_ACCOUNT_NAME = 'KAS';
-
-async function resolveKASAccountId(): Promise<string> {
-  const { data: account, error } = await financeClient.from('accounts').select('id')
-    .eq('account_name', DEFAULT_KAS_ACCOUNT_NAME)
-    .eq('is_active', true)
-    .maybeSingle();
-
-  if (error) throw error;
-  if (!account?.id) {
-    throw new Error('Akun default KAS tidak ditemukan');
-  }
-
-  return account.id as string;
-}
-
-async function convertBerasKgToRp(tahunZakatId: string, jumlahBerasKg: number): Promise<number> {
-  const { data: tahunZakat, error } = await financeClient.from('tahun_zakat').select('nilai_beras_kg')
-    .eq('id', tahunZakatId)
-    .single();
-
-  if (error) throw error;
-
-  const nilaiBerasPerKg = Number(tahunZakat?.nilai_beras_kg || 0);
-  if (!nilaiBerasPerKg || Number.isNaN(nilaiBerasPerKg)) {
-    throw new Error('Nilai beras per kg pada tahun zakat tidak valid');
-  }
-
-  return jumlahBerasKg * nilaiBerasPerKg;
-}
-
-interface SyncPemasukanBerasLedgerInput {
-  pemasukanBerasId: string;
-  accountId: string;
-  amountRp: number;
-  tanggal: string;
-  catatan?: string | null;
-  createdBy: string;
-}
-
-export async function createPemasukanBerasLedgerEntry(input: SyncPemasukanBerasLedgerInput) {
-  const { error } = await financeClient.from('account_ledger_entries').insert({
-    account_id: input.accountId,
-    entry_type: 'IN',
-    amount_rp: input.amountRp,
-    running_balance_before_rp: 0,
-    running_balance_after_rp: input.amountRp,
-    entry_date: input.tanggal,
-    effective_at: new Date().toISOString(),
-    notes: input.catatan || null,
-    source_pemasukan_beras_id: input.pemasukanBerasId,
-    created_by: input.createdBy,
-  });
-
-  if (error) throw error;
-}
-
-export async function updatePemasukanBerasLedgerEntry(input: SyncPemasukanBerasLedgerInput) {
-  const { data: existingLedger, error: existingLedgerError } = await financeClient.from('account_ledger_entries').select('id')
-    .eq('source_pemasukan_beras_id', input.pemasukanBerasId)
-    .maybeSingle();
-
-  if (existingLedgerError) throw existingLedgerError;
-
-  if (!existingLedger?.id) {
-    await createPemasukanBerasLedgerEntry(input);
-    return;
-  }
-
-  const { error } = await financeClient.from('account_ledger_entries').update({
-      account_id: input.accountId,
-      entry_type: 'IN',
-      amount_rp: input.amountRp,
-      running_balance_before_rp: 0,
-      running_balance_after_rp: input.amountRp,
-      entry_date: input.tanggal,
-      effective_at: new Date().toISOString(),
-      notes: input.catatan || null,
-      updated_at: new Date().toISOString(),
-      created_by: input.createdBy,
-    })
-    .eq('source_pemasukan_beras_id', input.pemasukanBerasId);
-
-  if (error) throw error;
-}
-
-export async function deletePemasukanBerasLedgerEntry(pemasukanBerasId: string) {
+export async function ensureRiceHasNoLegacyCashEntry(pemasukanBerasId: string) {
   const { data: existingLedger, error: existingLedgerError } = await financeClient.from('account_ledger_entries').select('id')
     .eq('source_pemasukan_beras_id', pemasukanBerasId)
-    .maybeSingle();
+    .limit(1);
 
   if (existingLedgerError) throw existingLedgerError;
-  if (!existingLedger?.id) return;
-
-  const { error } = await supabase
-    .from('account_ledger_entries')
-    .delete()
-    .eq('id', existingLedger.id);
-
-  if (error) throw error;
+  if (existingLedger?.length) throw new Error('Penerimaan beras ini memiliki catatan kas lama. Tinjau dan rekonsiliasi catatan tersebut terlebih dahulu.');
 }
 
 export function usePemasukanBerasList(params: PemasukanBerasListParams) {
   return useQuery({
     queryKey: ['pemasukan-beras', params],
     queryFn: async (): Promise<{ data: PemasukanBeras[]; count: number }> => {
-      if (!params.tahunZakatId) {
+      if (!params.tahunZakatId && !params.allYears) {
         return { data: [], count: 0 };
       }
       if (OFFLINE_MODE) return offlineStore.getPemasukanBerasList(params);
@@ -172,9 +89,23 @@ export function usePemasukanBerasList(params: PemasukanBerasListParams) {
           `*, muzakki:muzakki_id(id, nama_kk), transaction_tags(id, name, color)`,
           { count: 'exact' }
         )
-        .eq('tahun_zakat_id', params.tahunZakatId)
-        .order('tanggal', { ascending: false })
-        .order('created_at', { ascending: false });
+        .order(params.sortBy ?? 'tanggal', { ascending: params.sortBy ? params.sortOrder !== 'desc' : false })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false });
+
+      if (params.tahunZakatId) query = query.eq('tahun_zakat_id', params.tahunZakatId);
+      if (params.muzakkiId) query = query.eq('muzakki_id', params.muzakkiId);
+      if (params.years?.length) query = query.in('tahun_zakat_id', params.years);
+      if (params.categories?.length) query = query.in('kategori', params.categories);
+      if (params.tags?.length) query = query.in('tag_id', params.tags);
+      if (params.search?.trim()) {
+        const term = params.search.trim().replace(/[\\%_]/g, '\\$&');
+        const { data: people, error } = await supabase.from('muzakki').select('id').ilike('nama_kk', `%${term}%`);
+        if (error) throw error;
+        const ids = (people ?? []).map(person => person.id);
+        const quoted = term.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        query = ids.length ? query.or(`catatan.ilike."%${quoted}%",muzakki_id.in.(${ids.join(',')})`) : query.ilike('catatan', `%${term}%`);
+      }
 
       if (params.kategori && params.kategori !== 'semua') {
         query = query.eq('kategori', params.kategori);
@@ -202,7 +133,7 @@ export function usePemasukanBerasList(params: PemasukanBerasListParams) {
       if (error) throw error;
 
       return {
-        data: (data || []) as unknown as PemasukanBeras[],
+        data: (data || []).map(item => ({ ...item, tag: item.transaction_tags })) as unknown as PemasukanBeras[],
         count: count || 0,
       };
     },
@@ -217,74 +148,17 @@ export function useCreatePemasukanBeras() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (input: CreatePemasukanInput) => {
+    mutationFn: async ({ input, requestId }: { input: CreatePemasukanInput; requestId: string }) => {
       if (OFFLINE_MODE) return offlineStore.addPemasukanBeras(input);
-      const { data: auth } = await supabase.auth.getUser();
-      const userId = auth.user?.id;
-
-      if (!userId) {
-        throw new Error('User tidak terautentikasi');
-      }
-
-      const accountId = await resolveKASAccountId();
-
-      const payload = {
-        ...input,
-        account_id: accountId,
-        muzakki_id: input.muzakki_id || null,
-        catatan: input.catatan || null,
-        created_by: userId,
-        updated_at: new Date().toISOString(),
-      };
-
-      const { data, error } = await financeClient.from('pemasukan_beras').insert(payload)
-        .select('*')
-        .single();
-
+      const { data, error } = await financeClient.rpc('zakat_intake_create_v1', { p_request: requestId, p_kind: 'beras', p_data: input });
       if (error) throw error;
-
-      try {
-        const amountRp = await convertBerasKgToRp(input.tahun_zakat_id, input.jumlah_beras_kg);
-        await createPemasukanBerasLedgerEntry({
-          pemasukanBerasId: data.id,
-          accountId,
-          amountRp,
-          tanggal: input.tanggal,
-          catatan: input.catatan || null,
-          createdBy: userId,
-        });
-      } catch (ledgerSyncError) {
-        await supabase.from('pemasukan_beras').delete().eq('id', data.id);
-        throw ledgerSyncError;
-      }
-
-      // Create hak amil snapshot for this transaction
-      const hakAmilKategori = mapKategoriToHakAmil(input.kategori);
-      if (hakAmilKategori && data?.id) {
-        try {
-          const basisMode = await fetchBasisModeForTahun(input.tahun_zakat_id);
-          await createHakAmilSnapshot({
-            tahunZakatId: input.tahun_zakat_id,
-            kategori: hakAmilKategori,
-            tanggal: input.tanggal,
-            grossAmount: input.jumlah_beras_kg,
-            reconciliationAmount: 0,
-            basisMode,
-            sourceType: 'pemasukan_beras',
-            sourceId: data.id,
-            catatan: input.catatan,
-            createdBy: userId,
-          });
-        } catch (snapshotError) {
-          console.error('Failed to create hak amil snapshot:', snapshotError);
-          // Don't fail the entire transaction if snapshot fails
-        }
-      }
-
       return data as PemasukanBeras;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pemasukan-beras'] });
+      queryClient.invalidateQueries({ queryKey: ['stok-check'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-pemasukan-history'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-list'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
       queryClient.invalidateQueries({ queryKey: ['monthly-pemasukan'] });
       queryClient.invalidateQueries({ queryKey: ['hak-amil-monthly-summary'] });
@@ -304,10 +178,9 @@ export function useUpdatePemasukanBeras() {
     mutationFn: async (input: UpdatePemasukanInput) => {
       if (OFFLINE_MODE) { offlineStore.updatePemasukanBeras(input.id, input); return offlineStore.getPemasukanBerasList({}).data.find(p => p.id === input.id); }
       const { id, ...updateData } = input;
-      const accountId = await resolveKASAccountId();
+      await ensureRiceHasNoLegacyCashEntry(id);
       const payload = {
         ...updateData,
-        account_id: accountId,
         muzakki_id: updateData.muzakki_id || null,
         catatan: updateData.catatan || null,
         updated_at: new Date().toISOString(),
@@ -319,16 +192,6 @@ export function useUpdatePemasukanBeras() {
         .single();
 
       if (error) throw error;
-
-      const amountRp = await convertBerasKgToRp(updateData.tahun_zakat_id, updateData.jumlah_beras_kg);
-      await updatePemasukanBerasLedgerEntry({
-        pemasukanBerasId: id,
-        accountId,
-        amountRp,
-        tanggal: updateData.tanggal,
-        catatan: updateData.catatan || null,
-        createdBy: data.created_by,
-      });
 
       const hakAmilKategori = mapKategoriToHakAmil(updateData.kategori);
       const { data: auth } = await supabase.auth.getUser();
@@ -358,6 +221,9 @@ export function useUpdatePemasukanBeras() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pemasukan-beras'] });
+      queryClient.invalidateQueries({ queryKey: ['stok-check'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-pemasukan-history'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-list'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
       queryClient.invalidateQueries({ queryKey: ['monthly-pemasukan'] });
       queryClient.invalidateQueries({ queryKey: ['hak-amil-monthly-summary'] });
@@ -376,12 +242,11 @@ export function useDeletePemasukanBeras() {
   return useMutation({
     mutationFn: async (id: string) => {
       if (OFFLINE_MODE) { offlineStore.deletePemasukanBeras(id); return id; }
+      await ensureRiceHasNoLegacyCashEntry(id);
       await supabase
         .from('hak_amil_snapshots')
         .delete()
         .eq('pemasukan_beras_id', id);
-
-      await deletePemasukanBerasLedgerEntry(id);
 
       const { error } = await supabase
         .from('pemasukan_beras')
@@ -393,6 +258,9 @@ export function useDeletePemasukanBeras() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pemasukan-beras'] });
+      queryClient.invalidateQueries({ queryKey: ['stok-check'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-pemasukan-history'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-list'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
       queryClient.invalidateQueries({ queryKey: ['monthly-pemasukan'] });
       queryClient.invalidateQueries({ queryKey: ['hak-amil-monthly-summary'] });

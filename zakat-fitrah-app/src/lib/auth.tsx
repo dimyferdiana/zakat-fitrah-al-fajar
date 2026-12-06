@@ -95,7 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { error } = await client.rpc('loan_set_session_mode', { p_mode: mode });
     if (error) throw new Error('Mode tidak dapat diganti. Silakan masuk kembali.');
     queryClient.clear(); localStorage.setItem('loan-session-mode-changed', crypto.randomUUID());
-    window.location.assign(mode === 'customer' ? '/portal-pinjaman' : '/dashboard');
+    window.location.assign(mode === 'customer' ? '/portal-pinjaman' : '/');
   };
   return <AuthContext.Provider value={{ user, customer, session, loading, canSwitchStaff: capabilities.staff,
     canSwitchCustomer: capabilities.customer, login, logout, switchMode, hasRole: roles => !!user && roles.includes(user.role) }}>{children}</AuthContext.Provider>;

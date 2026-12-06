@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useAuth } from '@/lib/auth';
+import { LaporanMustahik } from '@/components/laporan/LaporanMustahik';
+import { useState } from 'react';
+import { Navigate, useLocation, useParams } from 'react-router-dom';
 import {
   Select,
   SelectContent,
@@ -8,18 +9,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { FileText, TrendingUp } from 'lucide-react';
 import { useTahunZakatList } from '@/hooks/useDashboard';
 import { LaporanPemasukan } from '@/components/laporan/LaporanPemasukan';
 import { LaporanDistribusi } from '@/components/laporan/LaporanDistribusi';
-import { LaporanMustahik } from '@/components/laporan/LaporanMustahik';
 import { LaporanHakAmil } from '@/components/laporan/LaporanHakAmil';
 import { PerbandinganTahun } from '@/components/laporan/PerbandinganTahun';
 
 export default function Laporan() {
-  const [selectedTahun, setSelectedTahun] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState('pemasukan');
-  const [isMobile, setIsMobile] = useState(false);
+  const { user } = useAuth();
+  const location = useLocation();
+  const [selectedTahun, setSelectedTahun] = useState<string | null>(location.state?.laporanPemasukanContext?.tahunZakatId ?? location.state?.laporanDistribusiContext?.tahunZakatId ?? null);
+  const [draftTahun, setDraftTahun] = useState<string | null>(null);
+  const { jenis = 'pemasukan' } = useParams();
 
   const { data: tahunZakatData, isLoading: loadingTahunZakat } = useTahunZakatList();
   const tahunZakatList = tahunZakatData || [];
@@ -27,39 +28,16 @@ export default function Laporan() {
 
   const effectiveTahun = selectedTahun ?? activeTahun?.id ?? '';
 
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 640px)');
-    const handler = (e: MediaQueryListEvent | MediaQueryList) => setIsMobile(e.matches);
-    handler(mq);
-    mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
-  }, []);
+  const selectedTahunLabel = tahunZakatList.find((tahun) => tahun.id === effectiveTahun);
+  const tahunLabel = selectedTahunLabel ? `${selectedTahunLabel.tahun_hijriah} H (${selectedTahunLabel.tahun_masehi})` : 'Pilih tahun';
 
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Laporan</h1>
-          <p className="text-muted-foreground">
-            Lihat dan export laporan zakat fitrah
-          </p>
-        </div>
-        <FileText className="h-8 w-8 text-muted-foreground" />
-      </div>
-
-      {/* Tahun Zakat Selection */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Filter Tahun Zakat</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Select
-            value={effectiveTahun}
-            onValueChange={setSelectedTahun}
+  const tahunSelector = (
+<Select
+            value={draftTahun ?? effectiveTahun}
+            onValueChange={setDraftTahun}
             disabled={loadingTahunZakat}
           >
-            <SelectTrigger className="w-[300px]">
+            <SelectTrigger aria-label="Tahun zakat" className="w-full">
               <SelectValue placeholder="Pilih tahun zakat" />
             </SelectTrigger>
             <SelectContent>
@@ -71,57 +49,16 @@ export default function Laporan() {
               ))}
             </SelectContent>
           </Select>
-        </CardContent>
-      </Card>
+  );
 
-      {/* Tabs for Different Reports */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        {isMobile ? (
-          <Select value={activeTab} onValueChange={setActiveTab}>
-            <SelectTrigger className="w-full">
-              <SelectValue placeholder="Pilih laporan" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="pemasukan">Pemasukan</SelectItem>
-              <SelectItem value="distribusi">Distribusi</SelectItem>
-              <SelectItem value="mustahik">Mustahik</SelectItem>
-              <SelectItem value="hakamil">Hak Amil</SelectItem>
-              <SelectItem value="perbandingan">Perbandingan Tahun</SelectItem>
-            </SelectContent>
-          </Select>
-        ) : (
-          <TabsList>
-            <TabsTrigger value="pemasukan">Pemasukan</TabsTrigger>
-            <TabsTrigger value="distribusi">Distribusi</TabsTrigger>
-            <TabsTrigger value="mustahik">Mustahik</TabsTrigger>
-            <TabsTrigger value="hakamil">Hak Amil</TabsTrigger>
-            <TabsTrigger value="perbandingan">
-              <TrendingUp className="mr-2 h-4 w-4" />
-              Perbandingan Tahun
-            </TabsTrigger>
-          </TabsList>
-        )}
-
-        <TabsContent value="pemasukan">
-          <LaporanPemasukan tahunZakatId={effectiveTahun} />
-        </TabsContent>
-
-        <TabsContent value="distribusi">
-          <LaporanDistribusi tahunZakatId={effectiveTahun} />
-        </TabsContent>
-
-        <TabsContent value="mustahik">
-          <LaporanMustahik tahunZakatId={effectiveTahun} />
-        </TabsContent>
-
-        <TabsContent value="hakamil">
-          <LaporanHakAmil tahunZakatId={effectiveTahun} />
-        </TabsContent>
-
-        <TabsContent value="perbandingan">
-          <PerbandinganTahun />
-        </TabsContent>
-      </Tabs>
+  return (
+    <div className="space-y-6">
+      {jenis === 'pemasukan' && <LaporanPemasukan tahunZakatId={effectiveTahun} tahunSelector={tahunSelector} tahunLabel={tahunLabel} onFilterOpen={() => setDraftTahun(effectiveTahun)} onApplyTahun={() => setSelectedTahun(draftTahun ?? effectiveTahun)} />}
+      {jenis === 'distribusi' && <LaporanDistribusi tahunZakatId={effectiveTahun} tahunSelector={tahunSelector} tahunLabel={tahunLabel} onFilterOpen={() => setDraftTahun(effectiveTahun)} onApplyTahun={() => setSelectedTahun(draftTahun ?? effectiveTahun)} />}
+      {jenis === 'mustahik' && (user?.role === 'viewer' ? <LaporanMustahik /> : <Navigate to="/mustahik" replace />)}
+      {jenis === 'hak-amil' && <LaporanHakAmil tahunZakatId={effectiveTahun} tahunSelector={tahunSelector} tahunLabel={tahunLabel} onFilterOpen={() => setDraftTahun(effectiveTahun)} onApplyTahun={() => setSelectedTahun(draftTahun ?? effectiveTahun)} />}
+      {jenis === 'perbandingan' && <PerbandinganTahun />}
+      {!['pemasukan', 'distribusi', 'mustahik', 'hak-amil', 'perbandingan'].includes(jenis) && <Navigate to="/laporan/pemasukan" replace />}
     </div>
   );
 }

@@ -2,8 +2,11 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Plus, Pencil, Search } from 'lucide-react'
-import { MustahikLinkDialog } from '@/components/data-master/MustahikLinkDialog'
+import { Plus, Pencil, Search, History } from 'lucide-react'
+import { Link, useLocation } from 'react-router-dom'
+import { MustahikContactDialog } from '@/components/mustahik/MustahikContactDialog'
+import { MustahikCorrection } from '@/components/data-master/MustahikCorrection'
+import { RiwayatMustahik } from '@/components/mustahik/RiwayatMustahik'
 import { useAuth } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,7 +16,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 import {
-  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import {
   Form, FormControl, FormField, FormItem, FormLabel, FormMessage,
@@ -25,16 +28,17 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
 import { LoadingSpinner } from '@/components/common/LoadingSpinner'
 import {
-  useMustahikList, useKategoriMustahik, useCreateMustahik,
-  useUpdateMustahik, useToggleMustahikActive,
+  useMustahikList, useMustahikDetail, useKategoriMustahik,
+  useUpdateMustahik, useToggleMustahikActive, useMustahikHistory,
 } from '@/hooks/useMustahik'
 import type { Mustahik, CreateMustahikInput } from '@/hooks/useMustahik'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
 const PAGE_SIZE = 20
 
 const schema = z.object({
   nama: z.string().min(1, 'Nama wajib diisi'),
-  alamat: z.string().min(1, 'Alamat wajib diisi'),
+  alamat: z.string(),
   kategori_id: z.string().min(1, 'Kategori wajib dipilih'),
   jumlah_anggota: z.number().min(1, 'Jumlah anggota minimal 1'),
   no_telp: z.string().optional(),
@@ -46,15 +50,22 @@ type FormValues = z.infer<typeof schema>
 
 export function DataMasterMustahik() {
   const { hasRole } = useAuth()
-  const [search, setSearch] = useState('')
-  const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState<'semua' | 'aktif' | 'non-aktif'>('semua')
-  const [page, setPage] = useState(1)
+  const saved = useLocation().state?.masterMustahikContext as { search: string; status: 'semua' | 'aktif' | 'non-aktif'; page: number } | undefined
+  const targetFromQueue = useLocation().state?.reviewMustahikId as string | undefined
+  const [reviewId, setReviewId] = useState<string | null>(targetFromQueue ?? null)
+  const [search, setSearch] = useState(saved?.search ?? '')
+  const [debouncedSearch, setDebouncedSearch] = useState(saved?.search ?? '')
+  const [statusFilter, setStatusFilter] = useState<'semua' | 'aktif' | 'non-aktif'>(saved?.status ?? 'semua')
+  const [page, setPage] = useState(saved?.page ?? 1)
   const [formOpen, setFormOpen] = useState(false)
   const [editingMustahik, setEditingMustahik] = useState<Mustahik | null>(null)
   const [mappingTarget, setMappingTarget] = useState<Mustahik | null>(null)
+  const [correctionTarget, setCorrectionTarget] = useState<Mustahik | null>(null)
+  const [contactFormOpen, setContactFormOpen] = useState(false)
+  const [historyMustahik, setHistoryMustahik] = useState<Mustahik | null>(null)
+  const [statusTarget, setStatusTarget] = useState<Mustahik | null>(null)
 
-  const { data: listData, isLoading } = useMustahikList({
+  const { data: listData, isLoading, isError, refetch } = useMustahikList({
     search: debouncedSearch,
     status: statusFilter,
     page,
@@ -62,7 +73,9 @@ export function DataMasterMustahik() {
   })
 
   const { data: kategoriList = [] } = useKategoriMustahik()
-  const createMustahik = useCreateMustahik()
+  const reviewed = useMustahikDetail(reviewId)
+  const reviewedItem = reviewed.data as Mustahik | null | undefined
+  const { data: history = [], isLoading: historyLoading, isError: historyError, refetch: retryHistory } = useMustahikHistory(historyMustahik?.id ?? null)
   const updateMustahik = useUpdateMustahik()
   const toggleActive = useToggleMustahikActive()
 
@@ -84,8 +97,7 @@ export function DataMasterMustahik() {
 
   const handleOpenCreate = () => {
     setEditingMustahik(null)
-    form.reset({ nama: '', alamat: '', kategori_id: '', jumlah_anggota: 1, no_telp: '', catatan: '', is_active: true })
-    setFormOpen(true)
+    setContactFormOpen(true)
   }
 
   const handleOpenEdit = (m: Mustahik) => {
@@ -108,18 +120,17 @@ export function DataMasterMustahik() {
       no_telp: values.no_telp || undefined,
       catatan: values.catatan || undefined,
     }
-    if (editingMustahik) {
-      await updateMustahik.mutateAsync({ ...input, id: editingMustahik.id })
-    } else {
-      await createMustahik.mutateAsync(input)
-    }
+    if (!editingMustahik) return
+    await updateMustahik.mutateAsync({ ...input, id: editingMustahik.id })
     setFormOpen(false)
   }
 
-  const isPending = createMustahik.isPending || updateMustahik.isPending
+  const isPending = updateMustahik.isPending
 
   return (
     <div className="space-y-4">
+      {reviewId && <section className="space-y-2 rounded-md border p-3 text-sm"><h3 className="font-semibold">Mustahik yang dipilih dari antrean</h3>{reviewed.isLoading?<p>Memuat data...</p>:reviewed.isError||!reviewedItem?<p role="alert">Data mustahik tidak dapat dimuat. <Button variant="link" onClick={()=>void reviewed.refetch()}>Coba lagi</Button></p>:<><p>{reviewedItem.nama} · {reviewedItem.alamat || 'Alamat belum diisi'}</p><p className="break-all">ID: {reviewedItem.id} · {reviewedItem.contact_id?'Terhubung ke Kontak':'Belum terhubung ke Kontak'}</p>{!reviewedItem.contact_id && <Button size="sm" variant="outline" onClick={()=>setMappingTarget(reviewedItem)}>Hubungkan Kontak</Button>}{reviewedItem.contact_id && hasRole(['admin']) && <Button size="sm" variant="outline" onClick={()=>setCorrectionTarget(reviewedItem)}>Koreksi tautan</Button>}</>} <Button size="sm" variant="ghost" onClick={()=>setReviewId(null)}>Tutup rincian</Button></section>}
+      {correctionTarget && <Dialog open onOpenChange={open=>{if(!open)setCorrectionTarget(null)}}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>Koreksi tautan mustahik</DialogTitle><DialogDescription>Periksa dampak dan alasan sebelum mengubah Kontak mustahik.</DialogDescription></DialogHeader><MustahikCorrection mustahikId={correctionTarget.id} onDone={()=>setCorrectionTarget(null)} /></DialogContent></Dialog>}
       {/* Header */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-xl font-semibold">Mustahik</h2>
@@ -157,6 +168,8 @@ export function DataMasterMustahik() {
         <CardContent className="p-0">
           {isLoading ? (
             <div className="flex justify-center py-12"><LoadingSpinner /></div>
+          ) : isError ? (
+            <div role="alert" className="space-y-3 p-4"><p>Daftar mustahik belum dapat dimuat.</p><Button variant="outline" onClick={() => void refetch()}>Coba lagi</Button></div>
           ) : (
             <Table>
               <TableHeader>
@@ -181,7 +194,7 @@ export function DataMasterMustahik() {
                   listData.data.map((m, idx) => (
                     <TableRow key={m.id}>
                       <TableCell className="text-muted-foreground text-xs">{(page - 1) * PAGE_SIZE + idx + 1}</TableCell>
-                      <TableCell className="font-medium">{m.nama}<div className="text-xs text-muted-foreground">{(m as Mustahik).orang_id ? 'Terhubung ke data orang' : 'Belum dipetakan'}</div></TableCell>
+                      <TableCell className="font-medium">{m.nama}<div className="text-xs text-muted-foreground">{(m as Mustahik).contact_id ? 'Terhubung ke Kontak' : 'Data lama belum terhubung'}</div></TableCell>
                       <TableCell className="hidden sm:table-cell text-sm text-muted-foreground">{m.alamat}</TableCell>
                       <TableCell className="hidden md:table-cell">
                         {m.kategori_mustahik && (
@@ -196,17 +209,19 @@ export function DataMasterMustahik() {
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
-                          {hasRole(['admin', 'petugas']) && !(m as Mustahik).orang_id && <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setMappingTarget(m as Mustahik)}>Hubungkan</Button>}
-                          <Button
+                          <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Riwayat ${m.nama}`} onClick={() => setHistoryMustahik(m as Mustahik)}><History className="h-3.5 w-3.5" /></Button>
+                          {hasRole(['admin', 'petugas']) && !(m as Mustahik).contact_id && <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setMappingTarget(m as Mustahik)}>Hubungkan Kontak</Button>}
+                          {hasRole(['admin']) && (m as Mustahik).contact_id && <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={()=>setCorrectionTarget(m as Mustahik)}>Koreksi tautan</Button>}
+                          {hasRole(['admin', 'petugas']) && <Button
                             variant="ghost" size="sm"
                             className="h-7 text-xs"
-                            onClick={() => toggleActive.mutate({ id: m.id, is_active: !m.is_active })}
+                            onClick={() => setStatusTarget(m as Mustahik)}
                           >
                             {m.is_active ? 'Nonaktifkan' : 'Aktifkan'}
-                          </Button>
-                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleOpenEdit(m as Mustahik)}>
+                          </Button>}
+                          {hasRole(['admin', 'petugas']) && <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Edit ${m.nama}`} onClick={() => handleOpenEdit(m as Mustahik)}>
                             <Pencil className="h-3.5 w-3.5" />
-                          </Button>
+                          </Button>}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -231,7 +246,8 @@ export function DataMasterMustahik() {
       )}
 
       {/* Form Dialog */}
-      {mappingTarget && <MustahikLinkDialog beneficiary={mappingTarget} onClose={() => setMappingTarget(null)} />}
+      {(contactFormOpen || mappingTarget) && <MustahikContactDialog categories={kategoriList} existing={mappingTarget} onClose={() => { setContactFormOpen(false); setMappingTarget(null) }} onSaved={() => { setContactFormOpen(false); setMappingTarget(null) }} />}
+      <RiwayatMustahik open={!!historyMustahik} onOpenChange={open => { if (!open) setHistoryMustahik(null) }} mustahik={historyMustahik} history={history} isLoading={historyLoading} isError={historyError} onRetry={() => void retryHistory()} />
       <Dialog open={formOpen} onOpenChange={(open) => { setFormOpen(open); if (!open) setEditingMustahik(null) }}>
         <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -239,17 +255,18 @@ export function DataMasterMustahik() {
           </DialogHeader>
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 mt-2">
+              {editingMustahik && <div className="rounded-md border p-3 text-sm">Identitas dikelola melalui Kontak. {editingMustahik.contact_id ? <Button asChild variant="link"><Link state={{ masterMustahikContext: { search, status: statusFilter, page } }} to={`/data-master/kontak?contact=${encodeURIComponent(editingMustahik.contact_id)}&returnTo=%2Fdata-master%2Fmustahik`}>Buka Kontak</Link></Button> : 'Hubungkan Kontak dari daftar untuk memperbarui identitas.'}</div>}
               <FormField control={form.control} name="nama" render={({ field }) => (
                 <FormItem>
                   <FormLabel>Nama <span className="text-destructive">*</span></FormLabel>
-                  <FormControl><Input {...field} placeholder="Nama mustahik" /></FormControl>
+                  <FormControl><Input {...field} placeholder="Nama mustahik" readOnly={!!editingMustahik} /></FormControl>
                   <FormMessage />
                 </FormItem>
               )} />
               <FormField control={form.control} name="alamat" render={({ field }) => (
                 <FormItem>
                   <FormLabel>Alamat <span className="text-destructive">*</span></FormLabel>
-                  <FormControl><Input {...field} placeholder="Alamat lengkap" /></FormControl>
+                  <FormControl><Input {...field} placeholder="Alamat lengkap" readOnly={!!editingMustahik} /></FormControl>
                   <FormMessage />
                 </FormItem>
               )} />
@@ -281,7 +298,7 @@ export function DataMasterMustahik() {
               <FormField control={form.control} name="no_telp" render={({ field }) => (
                 <FormItem>
                   <FormLabel>No. Telp</FormLabel>
-                  <FormControl><Input {...field} placeholder="08xxxxxxxxxx" /></FormControl>
+                  <FormControl><Input {...field} placeholder="08xxxxxxxxxx" readOnly={!!editingMustahik} /></FormControl>
                   <FormMessage />
                 </FormItem>
               )} />
@@ -296,7 +313,7 @@ export function DataMasterMustahik() {
                 <FormItem className="flex items-center gap-2">
                   <FormLabel className="mb-0">Aktif</FormLabel>
                   <FormControl>
-                    <Switch checked={field.value} onCheckedChange={field.onChange} />
+                    <Switch checked={field.value} onCheckedChange={field.onChange} disabled />
                   </FormControl>
                 </FormItem>
               )} />
@@ -309,6 +326,7 @@ export function DataMasterMustahik() {
         </DialogContent>
       </Dialog>
 
+      <AlertDialog open={!!statusTarget} onOpenChange={open=>{if(!open)setStatusTarget(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{statusTarget?.is_active?'Nonaktifkan mustahik':'Aktifkan mustahik'}</AlertDialogTitle><AlertDialogDescription>{statusTarget?.is_active?'Mustahik tidak dapat dipilih untuk distribusi baru. Riwayat tetap tersedia; status Kontak dan akun tidak berubah.':'Mustahik dapat kembali dipilih jika Kontaknya aktif. Status Kontak dan akun tidak berubah.'}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Batal</AlertDialogCancel><AlertDialogAction onClick={()=>{if(statusTarget)toggleActive.mutate({id:statusTarget.id,is_active:!statusTarget.is_active});setStatusTarget(null)}}>Konfirmasi</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     </div>
   )
 }

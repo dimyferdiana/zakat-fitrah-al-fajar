@@ -14,7 +14,7 @@ interface User {
   id: string;
   email: string;
   nama_lengkap: string;
-  role: 'admin' | 'petugas';
+  role: 'admin' | 'petugas' | 'viewer';
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -25,13 +25,15 @@ interface UserTableProps {
   isLoading: boolean;
   onEdit: (user: User) => void;
   onToggleActive: (id: string, currentStatus: boolean) => void;
+  currentUserId?: string;
 }
 
-export function UserTable({ data, isLoading, onEdit, onToggleActive }: UserTableProps) {
+export function UserTable({ data, isLoading, onEdit, onToggleActive, currentUserId }: UserTableProps) {
   const getRoleBadge = (role: string) => {
     const variants: Record<string, { className: string; label: string }> = {
       admin: { className: 'bg-red-600', label: 'Admin' },
       petugas: { className: 'bg-blue-600', label: 'Petugas' },
+      viewer: { className: 'bg-gray-600', label: 'Viewer' },
     };
 
     const variant = variants[role] || variants.petugas;
@@ -106,6 +108,7 @@ export function UserTable({ data, isLoading, onEdit, onToggleActive }: UserTable
                       variant="ghost"
                       size="icon"
                       onClick={() => onToggleActive(user.id, user.is_active)}
+                          disabled={user.id === currentUserId}
                       title={user.is_active ? 'Nonaktifkan' : 'Aktifkan'}
                     >
                       <Power

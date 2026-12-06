@@ -1,0 +1,69 @@
+{
+  "rollback": "P9001: seluruh transaksi fixture dibatalkan",
+  "result": {
+    "zakat": {
+      "distribusi": {
+        "beras": 5,
+        "jenis": "beras",
+        "tahun": true,
+        "mustahik": true
+      },
+      "pembayaran": {
+        "jiwa": 2,
+        "uang": 100000,
+        "jenis": "uang",
+        "tahun": true,
+        "rumah_tangga": true
+      }
+    },
+    "qurban": {
+      "hewan": {
+        "event": true,
+        "harga": 2500000,
+        "jenis": "kambing"
+      },
+      "kupon": {
+        "event": true,
+        "orang": true,
+        "share": true,
+        "status": "active"
+      },
+      "share": {
+        "hewan": true,
+        "orang": true,
+        "status": "lunas",
+        "urutan": 1,
+        "nominal": 2500000
+      }
+    },
+    "fixture": "contact-schema-v1",
+    "individu": 2,
+    "pinjaman": {
+      "orang": true,
+      "status": "active",
+      "nasabah": true,
+      "angsuran": [
+        {
+          "nomor": 1,
+          "jumlah": 1000000,
+          "tanggal": "2026-12-01"
+        }
+      ],
+      "principal": 1000000
+    },
+    "nama_sama": 2,
+    "belum_jelas": 1,
+    "rumah_tangga": 1,
+    "fingerprint_md5": {
+      "zakat": "fe2b904d3cd5428837c4e0a553d61bdd",
+      "qurban": "f3d8436e4fc028461dc962e2b58add3d",
+      "pinjaman": "8443e7820204d1a1ae42bcf03059a4fd"
+    },
+    "telepon_bersama": 2,
+    "fk_rusak_ditolak": true,
+    "akun_tanpa_tautan": 1,
+    "konflik_nik_ditolak": true,
+    "kupon_referensi_rusak": 1,
+    "program_belum_terhubung": 1
+  }
+}

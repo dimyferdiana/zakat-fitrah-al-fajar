@@ -4,6 +4,7 @@ import { Separator } from '@/components/ui/separator';
 interface PageHeaderProps {
   title: string;
   description?: string;
+  showSeparator?: boolean;
   action?: {
     label: string;
     onClick: () => void;
@@ -11,7 +12,7 @@ interface PageHeaderProps {
   };
 }
 
-export function PageHeader({ title, description, action }: PageHeaderProps) {
+export function PageHeader({ title, description, action, showSeparator = true }: PageHeaderProps) {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -28,7 +29,7 @@ export function PageHeader({ title, description, action }: PageHeaderProps) {
           </Button>
         )}
       </div>
-      <Separator />
+      {showSeparator && <Separator />}
     </div>
   );
 }

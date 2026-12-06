@@ -3,6 +3,7 @@ import JSZip from 'jszip'
 import { exportCouponImage } from '@/lib/couponExport'
 import { CouponShareImage } from '@/components/qurban/CouponShareImage'
 import type { QurbanCoupon } from '@/types/qurban'
+import { assertCouponDocumentCurrent } from '@/hooks/useQurbanCoupons'
 
 export interface BulkDownloadItem {
   coupon: QurbanCoupon
@@ -13,7 +14,7 @@ export interface BulkDownloadItem {
 interface BulkCouponDownloaderProps {
   items: BulkDownloadItem[]
   onProgress: (done: number, total: number) => void
-  onDone: () => void
+  onDone: (result: { saved: number; failed: number }) => void
 }
 
 export function BulkCouponDownloader({ items, onProgress, onDone }: BulkCouponDownloaderProps) {
@@ -30,30 +31,38 @@ export function BulkCouponDownloader({ items, onProgress, onDone }: BulkCouponDo
       const zip = new JSZip()
       const cards = container.querySelectorAll<HTMLDivElement>('[data-coupon-card]')
       const arr = Array.from(cards)
+      let saved = 0
 
       for (let i = 0; i < arr.length; i++) {
         try {
+          await assertCouponDocumentCurrent(items[i].coupon)
           const blob = await exportCouponImage(arr[i])
-          zip.file(`kupon-${items[i].coupon.coupon_number}.png`, blob)
+          const safeNumber = items[i].coupon.coupon_number.replace(/[^a-zA-Z0-9_-]/g, '_')
+          zip.file(`kupon-${safeNumber}-${items[i].coupon.id}.png`, blob)
+          saved++
         } catch {
           // skip failed coupon, continue
         }
         onProgress(i + 1, arr.length)
       }
 
-      const zipBlob = await zip.generateAsync({ type: 'blob' })
-      const eventName = items[0]?.eventName ?? 'kupon'
-      const safeName = eventName.replace(/[^a-zA-Z0-9-_]/g, '_')
-      const url = URL.createObjectURL(zipBlob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `kupon-${safeName}.zip`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
-
-      onDone()
+      if (saved === 0) { onDone({ saved, failed: arr.length }); return }
+      try {
+        const zipBlob = await zip.generateAsync({ type: 'blob' })
+        const eventName = items[0]?.eventName ?? 'kupon'
+        const safeName = eventName.replace(/[^a-zA-Z0-9-_]/g, '_')
+        const url = URL.createObjectURL(zipBlob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `kupon-${safeName}.zip`
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        URL.revokeObjectURL(url)
+        onDone({ saved, failed: arr.length-saved })
+      } catch {
+        onDone({ saved: 0, failed: arr.length })
+      }
     }
 
     run()
@@ -75,7 +84,7 @@ export function BulkCouponDownloader({ items, onProgress, onDone }: BulkCouponDo
         <div key={item.coupon.id} data-coupon-card>
           <CouponShareImage
             coupon={item.coupon}
-            recipientName={item.recipientName}
+            recipientName={item.coupon.document_identity?.identity_name ?? 'Identitas belum ditinjau'}
             eventName={item.eventName}
           />
         </div>

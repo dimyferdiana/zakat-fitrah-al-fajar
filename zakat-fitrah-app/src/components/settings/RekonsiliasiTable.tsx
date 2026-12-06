@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { useRekonsiliasiList, useDeleteRekonsiliasi, type Rekonsiliasi } from '@/hooks/useRekonsiliasi';
+import { useRekonsiliasiList, useDeleteRekonsiliasi, useSetRekonsiliasiKategori, rekonsiliasiKategoriLabels, type Rekonsiliasi, type RekonsiliasiKategori } from '@/hooks/useRekonsiliasi';
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { EmptyState } from '@/components/common/EmptyState';
 
@@ -31,8 +31,9 @@ interface RekonsiliasiTableProps {
 }
 
 export function RekonsiliasiTable({ tahunZakatId, isAdmin }: RekonsiliasiTableProps) {
-  const { data: rekonsiliasi, isLoading } = useRekonsiliasiList(tahunZakatId);
+  const { data: rekonsiliasi, isLoading, isError, refetch } = useRekonsiliasiList(tahunZakatId);
   const deleteMutation = useDeleteRekonsiliasi();
+  const categoryMutation = useSetRekonsiliasiKategori();
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('id-ID', {
@@ -54,11 +55,13 @@ export function RekonsiliasiTable({ tahunZakatId, isAdmin }: RekonsiliasiTablePr
     return <LoadingSpinner size="lg" text="Memuat data rekonsiliasi..." />;
   }
 
+  if (isError) return <div role="alert">Daftar rekonsiliasi belum dapat dimuat. <Button variant="outline" onClick={() => void refetch()}>Coba lagi</Button></div>;
+
   if (!rekonsiliasi || rekonsiliasi.length === 0) {
     return (
       <EmptyState
         title="Belum ada rekonsiliasi"
-        description="Data rekonsiliasi akan muncul di sini setelah Anda menambahkan rekonsiliasi."
+        description={import.meta.env.VITE_OFFLINE_MODE === 'true' ? 'Rekonsiliasi belum tersedia dalam mode demo.' : 'Data rekonsiliasi akan muncul di sini setelah Anda menambahkan rekonsiliasi.'}
       />
     );
   }
@@ -94,6 +97,7 @@ export function RekonsiliasiTable({ tahunZakatId, isAdmin }: RekonsiliasiTablePr
           <TableRow>
             <TableHead>Tanggal</TableHead>
             <TableHead>Jenis</TableHead>
+            <TableHead>Kategori</TableHead>
             <TableHead>Akun</TableHead>
             <TableHead>Tipe</TableHead>
             <TableHead className="text-right">Jumlah</TableHead>
@@ -117,6 +121,7 @@ export function RekonsiliasiTable({ tahunZakatId, isAdmin }: RekonsiliasiTablePr
                     {item.jenis === 'uang' ? 'Uang' : 'Beras'}
                   </Badge>
                 </TableCell>
+                <TableCell>{isAdmin ? <label className="text-sm">{!item.kategori && <span>Belum ditinjau </span>}<select aria-label={`Kategori rekonsiliasi ${item.id}`} value={item.kategori ?? ''} disabled={categoryMutation.isPending} onChange={event => { if (event.target.value && event.target.value !== item.kategori) categoryMutation.mutate({ id: item.id, expected: item.kategori ?? null, kategori: event.target.value as RekonsiliasiKategori }); }}><option value="" disabled>Pilih kategori</option>{Object.entries(rekonsiliasiKategoriLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label> : item.kategori ? rekonsiliasiKategoriLabels[item.kategori] : 'Belum ditinjau'}</TableCell>
                 <TableCell>
                   {item.jenis === 'uang' && item.akun ? (
                     <Badge variant="outline">

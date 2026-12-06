@@ -13,6 +13,12 @@ DECLARE
   nik TEXT := substr(translate(replace(gen_random_uuid()::text, '-', ''), 'abcdef', '012345'), 1, 16);
   rejected BOOLEAN := false; today DATE := (now() AT TIME ZONE 'Asia/Jakarta')::date;
 BEGIN
+  -- Fixture lama mensimulasikan transaksi yang sudah ada sebelum guard Kontak.
+  ALTER TABLE public.pembayaran_zakat DISABLE TRIGGER zakat_guard_payment_contact;
+  ALTER TABLE public.distribusi_zakat DISABLE TRIGGER zakat_guard_distribution_contact;
+  ALTER TABLE public.pemasukan_uang DISABLE TRIGGER zakat_guard_money_contact;
+  ALTER TABLE public.pemasukan_beras DISABLE TRIGGER zakat_guard_rice_contact;
+  ALTER TABLE public.bukti_sedekah DISABLE TRIGGER sedekah_guard_donor_contact;
   INSERT INTO auth.users(id,email) VALUES (a,a::text||'@example.test'),(p,p::text||'@example.test'),(viewer,viewer::text||'@example.test'),(customer_user,customer_user::text||'@example.test');
   INSERT INTO auth.sessions(id,user_id) VALUES (a,a),(p,p),(viewer,viewer),(customer_user,customer_user);
   INSERT INTO public.users(id,nama_lengkap,email,role,is_active) VALUES (a,'Petugas Uji',a::text || '@example.test','admin',true);
@@ -57,6 +63,13 @@ BEGIN
   BEGIN PERFORM public.loan_confirm_individual(member,'Perubahan tidak tercatat'); EXCEPTION WHEN raise_exception THEN rejected := true; END;
   IF NOT rejected THEN RAISE EXCEPTION 'Nama terverifikasi harus diubah melalui alur yang diaudit'; END IF;
   PERFORM public.person_update_name(member,'Anggota Uji Diperbarui');
+  ALTER TABLE public.pembayaran_zakat ENABLE TRIGGER zakat_guard_payment_contact;
+  ALTER TABLE public.distribusi_zakat ENABLE TRIGGER zakat_guard_distribution_contact;
+  ALTER TABLE public.pemasukan_uang ENABLE TRIGGER zakat_guard_money_contact;
+  ALTER TABLE public.pemasukan_beras ENABLE TRIGGER zakat_guard_rice_contact;
+  ALTER TABLE public.bukti_sedekah ENABLE TRIGGER sedekah_guard_donor_contact;
+  PERFORM public.contact_review_source_v1(gen_random_uuid(),member,public.contact_source_version_v1(member),'create',NULL,'Identitas anggota diperiksa');
+  PERFORM public.zakat_register_mustahik_v1(gen_random_uuid(),member,jsonb_build_object('kategori_id',kat,'jumlah_anggota',1),must);
   INSERT INTO public.pembayaran_zakat(id,muzakki_id,tahun_zakat_id,jumlah_jiwa,jenis_zakat,jumlah_beras_kg,created_by)
     VALUES (member_zakat,member,yr,1,'beras',2.5,a);
   INSERT INTO public.qurban_animals(id,event_id,jenis,nomor,harga,created_by) VALUES (animal_id,event_id,'kambing','Uji',1000,a);
@@ -90,7 +103,7 @@ BEGIN
   INSERT INTO public.loans(id,loan_number,customer_id,purpose,principal,status,disbursement_date,created_by)
     VALUES (loan,'TEST-' || loan::text,customer,'Uji',1000,'active',today,a);
   INSERT INTO public.loan_installments(loan_id,installment_number,due_date,amount) VALUES (loan,1,today,1000);
-  PERFORM public.person_set_active(member,false);
+  PERFORM public.contact_set_active_v1(gen_random_uuid(),member,(public.contact_get_v1(member)->>'version')::bigint,false,'Uji status');
   rejected := false;
   BEGIN
     PERFORM public.loan_create_draft(customer,(SELECT id FROM public.loan_categories LIMIT 1),'Pinjaman baru',1000,
@@ -102,7 +115,7 @@ BEGIN
   IF NOT rejected THEN RAISE EXCEPTION 'Nasabah nonaktif tidak boleh membuat pinjaman baru'; END IF;
   payment := public.loan_record_payment(loan,today,100,'tunai',NULL,gen_random_uuid());
   receipt := public.loan_receipt(payment,true);
-  PERFORM public.person_update_name(member,'Nama Setelah Bukti');
+  PERFORM public.contact_update_v1(gen_random_uuid(),member,(public.contact_get_v1(member)->>'version')::bigint,jsonb_build_object('full_name','Nama Setelah Bukti'),'Uji snapshot');
   IF NOT EXISTS (SELECT 1 FROM public.bukti_sedekah WHERE id=donation AND donor_id=member AND donor_name='Anggota Uji' AND donor_address='Alamat Uji')
      OR NOT EXISTS (SELECT 1 FROM public.bukti_sedekah WHERE id=legacy_donation AND donor_id=h AND donor_name='Nama Sama' AND donor_address='Alamat Uji') THEN
     RAISE EXCEPTION 'Snapshot dokumen lama tidak boleh berubah saat identitas diperbarui';
@@ -153,7 +166,7 @@ BEGIN
     UPDATE public.muzakki SET nama_lengkap = 'Bypass' WHERE id = v_member;
   EXCEPTION WHEN insufficient_privilege THEN rejected := true; END;
   IF NOT rejected THEN RAISE EXCEPTION 'Perubahan identitas langsung seharusnya ditolak'; END IF;
-  PERFORM public.person_set_active(v_member,true);
+  PERFORM public.contact_set_active_v1(gen_random_uuid(),v_member,(public.contact_get_v1(v_member)->>'version')::bigint,true,'Uji status');
   PERFORM set_config('request.jwt.claim.sub', current_setting('test.people_petugas'), true);
   PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('test.people_petugas'),'session_id',current_setting('test.people_petugas'))::text,true);
   IF NOT EXISTS(SELECT 1 FROM public.qurban_shares WHERE id=current_setting('test.people_legacy_share')::uuid)
@@ -166,15 +179,15 @@ BEGIN
      OR NOT EXISTS(SELECT 1 FROM public.pemasukan_beras WHERE id=current_setting('test.people_member_rice')::uuid)
   THEN RAISE EXCEPTION 'Petugas tidak dapat membaca salah satu transaksi program legacy atau anggota terpetakan'; END IF;
   -- Exercise the same authenticated RLS path used by the existing applications.
-  INSERT INTO public.muzakki(id,nama_kk,alamat) VALUES(v_person,'Petugas menambah orang','Alamat Uji');
+  v_person:=(public.contact_create_v1(gen_random_uuid(),jsonb_build_object('full_name','Petugas menambah orang','address','Alamat Uji'),NULL)->>'id')::uuid;
+  PERFORM public.zakat_register_muzakki_v1(gen_random_uuid(),v_person);
   INSERT INTO public.pembayaran_zakat(id,muzakki_id,tahun_zakat_id,jumlah_jiwa,jenis_zakat,jumlah_uang_rp,akun_uang,created_by)
     VALUES(v_zakat,v_member,v_year,1,'uang',10000,'kas',v_staff);
   INSERT INTO public.pemasukan_uang(id,tahun_zakat_id,muzakki_id,kategori,akun,jumlah_uang_rp,tanggal,created_by)
     VALUES(v_money,v_year,v_member,'maal_penghasilan_uang','kas',100,current_date,v_staff);
   INSERT INTO public.pemasukan_beras(id,tahun_zakat_id,muzakki_id,kategori,jumlah_beras_kg,tanggal,created_by)
     VALUES(v_rice,v_year,v_person,'infak_sedekah_beras',1,current_date,v_staff);
-  INSERT INTO public.bukti_sedekah(id,receipt_number,category,category_key,donor_id,donor_name,donor_address,amount,tanggal,created_by)
-    VALUES(v_donation,'RLS-'||v_donation::text,'Infak','infak',v_person,'Petugas menambah orang','Alamat Uji',100,current_date,v_staff);
+  v_donation:=(public.sedekah_receipt_create_v1(gen_random_uuid(),v_person,jsonb_build_object('category','Infak','category_key','infak','donor_name','Petugas menambah orang','donor_address','Alamat Uji','amount',100,'tanggal',current_date::text))->>'id')::uuid;
   -- Event creation is admin-only in the existing program; a petugas may
   -- add an animal and participant to an already-created event.
   rejected := false;
@@ -183,8 +196,8 @@ BEGIN
   IF NOT rejected THEN RAISE EXCEPTION 'Petugas tidak boleh membuat event qurban'; END IF;
   v_event := current_setting('test.people_event')::uuid;
   INSERT INTO public.qurban_animals(id,event_id,jenis,nomor,harga,created_by) VALUES(v_animal,v_event,'kambing','RLS',1000,v_staff);
-  INSERT INTO public.qurban_shares(id,animal_id,muzakki_id,urutan,nominal,created_by) VALUES(v_share,v_animal,v_member,1,1000,v_staff);
-  INSERT INTO public.mustahik(id,nama,alamat,kategori_id,jumlah_anggota) VALUES(v_mustahik,'RLS mustahik','Alamat Uji',v_category,1);
+  v_share:=(public.qurban_assign_contact_share_v1(gen_random_uuid(),v_event,v_animal,v_member,1,1000)->>'id')::uuid;
+  v_mustahik:=(public.zakat_register_mustahik_v1(gen_random_uuid(),v_person,jsonb_build_object('kategori_id',v_category,'jumlah_anggota',1))->>'id')::uuid;
   INSERT INTO public.distribusi_zakat(id,mustahik_id,tahun_zakat_id,jenis_distribusi,jumlah_uang_rp,created_by)
     VALUES(v_distribution,v_mustahik,v_year,'uang',100,v_staff);
   IF NOT EXISTS(SELECT 1 FROM public.muzakki WHERE id=v_person)
@@ -195,8 +208,8 @@ BEGIN
      OR NOT EXISTS(SELECT 1 FROM public.qurban_shares WHERE id=v_share AND muzakki_id=v_member)
      OR NOT EXISTS(SELECT 1 FROM public.distribusi_zakat WHERE id=v_distribution AND mustahik_id=v_mustahik)
   THEN RAISE EXCEPTION 'Alur transaksi program existing tidak berhasil melalui role petugas'; END IF;
-  PERFORM public.person_set_active(v_member,false);
-  PERFORM public.person_set_active(v_member,true);
+  PERFORM public.contact_set_active_v1(gen_random_uuid(),v_member,(public.contact_get_v1(v_member)->>'version')::bigint,false,'Uji status');
+  PERFORM public.contact_set_active_v1(gen_random_uuid(),v_member,(public.contact_get_v1(v_member)->>'version')::bigint,true,'Uji status');
   PERFORM set_config('request.jwt.claim.sub', current_setting('test.people_viewer'), true);
   PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('test.people_viewer'),'session_id',current_setting('test.people_viewer'))::text,true);
   rejected := false;

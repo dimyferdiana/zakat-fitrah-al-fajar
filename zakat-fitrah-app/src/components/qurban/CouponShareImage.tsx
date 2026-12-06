@@ -20,7 +20,7 @@ export function CouponShareImage({
   mosqueName = 'Masjid Al-Fajar'
 }: CouponShareImageProps) {
   const expiryFormatted = format(new Date(coupon.expires_at), 'dd MMMM yyyy', { locale: id })
-  const isMuzakki = coupon.recipient_type === 'muzakki'
+  const identity = coupon.document_identity
 
   return (
     <div style={{
@@ -36,7 +36,7 @@ export function CouponShareImage({
       }}>
         <div style={{ fontSize: '18px', fontWeight: 'bold' }}>{mosqueName}</div>
         <div style={{ fontSize: '13px', marginTop: '4px', opacity: 0.9 }}>
-          {isMuzakki ? 'Bukti Pendaftaran Qurban' : 'Kupon Distribusi Daging Qurban'}
+          {coupon.qurban_share_id ? 'Bukti Kepesertaan Qurban' : 'Kupon Distribusi Daging Qurban'}
         </div>
       </div>
 
@@ -48,6 +48,8 @@ export function CouponShareImage({
       {/* Info rows */}
       <div style={{ width: '100%', padding: '0 20px', flex: 1 }}>
         <InfoRow label="Nama" value={recipientName} />
+        <InfoRow label="Identitas" value={identity?.identity_version ? `${identity.identity_action === 'mapped' ? 'Pemetaan' : 'Koreksi'} #${identity.identity_version}` : 'Identitas penerbitan'} />
+        <InfoRow label="Status" value={coupon.status === 'active' && new Date(coupon.expires_at) <= new Date() ? 'kedaluwarsa' : coupon.status} />
         <InfoRow label="Event" value={eventName} />
         {animalInfo && <InfoRow label="Hewan" value={animalInfo} />}
         {nominal && <InfoRow label="Nominal" value={`Rp ${nominal.toLocaleString('id-ID')}`} />}

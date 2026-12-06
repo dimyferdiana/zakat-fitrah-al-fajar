@@ -8,17 +8,8 @@ import {
 } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { useState } from 'react';
 import { Printer, CheckCircle2, Trash2, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Distribusi } from '@/hooks/useDistribusi';
-import { useTransactionTags } from '@/hooks/useTransactionTags';
 import { format } from 'date-fns';
 import { id as localeId } from 'date-fns/locale';
 
@@ -26,12 +17,11 @@ interface DistribusiTableProps {
   data: Distribusi[];
   totalCount: number;
   isLoading: boolean;
+  onOpen: (distribusi: Distribusi) => void;
+  canDelete: boolean;
   onPrint: (distribusi: Distribusi) => void;
   onMarkSelesai: (id: string) => void;
   onDelete: (id: string) => void;
-  onFilterJenis: (jenis: string) => void;
-  onFilterStatus: (status: string) => void;
-  onFilterTag: (tagId: string | undefined) => void;
   onPageChange: (page: number) => void;
   currentPage: number;
 }
@@ -40,20 +30,14 @@ export function DistribusiTable({
   data,
   totalCount,
   isLoading,
+  onOpen,
+  canDelete,
   onPrint,
   onMarkSelesai,
   onDelete,
-  onFilterJenis,
-  onFilterStatus,
-  onFilterTag,
   onPageChange,
   currentPage,
 }: DistribusiTableProps) {
-  const [jenisFilter, setJenisFilter] = useState('semua');
-  const [statusFilter, setStatusFilter] = useState('semua');
-  const [tagFilter, setTagFilter] = useState('semua');
-  const { data: tags } = useTransactionTags();
-
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('id-ID', {
       style: 'currency',
@@ -67,66 +51,13 @@ export function DistribusiTable({
   };
 
   const limit = 20;
-  const totalPages = Math.ceil(totalCount / limit);
+  const totalPages = Math.max(1, Math.ceil(totalCount / limit));
 
   return (
     <div className="space-y-4">
-      {/* Filters */}
-      <div className="flex flex-col sm:flex-row gap-4">
-        <Select
-          value={jenisFilter}
-          onValueChange={(value) => {
-            setJenisFilter(value);
-            onFilterJenis(value);
-          }}
-        >
-          <SelectTrigger className="w-full sm:w-[200px]">
-            <SelectValue placeholder="Jenis Distribusi" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="semua">Semua Jenis</SelectItem>
-            <SelectItem value="beras">Beras</SelectItem>
-            <SelectItem value="uang">Uang</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select
-          value={statusFilter}
-          onValueChange={(value) => {
-            setStatusFilter(value);
-            onFilterStatus(value);
-          }}
-        >
-          <SelectTrigger className="w-full sm:w-[180px]">
-            <SelectValue placeholder="Status" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="semua">Semua Status</SelectItem>
-            <SelectItem value="pending">Pending</SelectItem>
-            <SelectItem value="selesai">Selesai</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select
-          value={tagFilter}
-          onValueChange={(value) => {
-            setTagFilter(value);
-            onFilterTag(value === 'semua' ? undefined : value);
-          }}
-        >
-          <SelectTrigger className="w-full sm:w-[160px]">
-            <SelectValue placeholder="Tag" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="semua">Semua Tag</SelectItem>
-            {(tags ?? []).map((tag) => (
-              <SelectItem key={tag.id} value={tag.id}>{tag.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
       {/* Table */}
-      <div className="rounded-md border">
-        <Table>
+      <div className="-mx-4 border-b lg:-mx-6">
+        <Table className="[&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4 sm:[&_tr>*:first-child]:pl-6 sm:[&_tr>*:last-child]:pr-6">
           <TableHeader>
             <TableRow>
               <TableHead>Nama Mustahik</TableHead>
@@ -136,7 +67,7 @@ export function DistribusiTable({
               <TableHead>Tanggal</TableHead>
               <TableHead>Tag</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className="text-center">Actions</TableHead>
+              <TableHead className="text-center">Aksi</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -154,7 +85,7 @@ export function DistribusiTable({
               </TableRow>
             ) : (
               data.map((distribusi) => (
-                <TableRow key={distribusi.id}>
+                <TableRow key={distribusi.id} className="cursor-pointer" tabIndex={0} aria-label={`Buka detail distribusi ${distribusi.mustahik?.nama ?? 'mustahik'}`} onClick={() => onOpen(distribusi)} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(distribusi) } }}>
                   <TableCell className="font-medium">
                     {distribusi.mustahik?.nama || 'N/A'}
                   </TableCell>
@@ -194,7 +125,7 @@ export function DistribusiTable({
                       </Badge>
                     )}
                   </TableCell>
-                  <TableCell>
+                  <TableCell onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
                     <div className="flex items-center justify-center gap-2">
                       <Button
                         variant="ghost"
@@ -215,7 +146,7 @@ export function DistribusiTable({
                           <CheckCircle2 className="h-4 w-4" />
                         </Button>
                       )}
-                      {distribusi.status === 'pending' && (
+                      {canDelete && distribusi.status === 'pending' && (
                         <Button
                           variant="ghost"
                           size="icon"
@@ -236,12 +167,11 @@ export function DistribusiTable({
       </div>
 
       {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-sm text-muted-foreground">
-            Halaman {currentPage} dari {totalPages} ({totalCount} total)
+            Menampilkan {data.length} dari {totalCount} data
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
               size="sm"
@@ -251,6 +181,7 @@ export function DistribusiTable({
               <ChevronLeft className="h-4 w-4" />
               Sebelumnya
             </Button>
+            <span className="whitespace-nowrap text-sm">Halaman {currentPage} dari {totalPages}</span>
             <Button
               variant="outline"
               size="sm"
@@ -262,7 +193,6 @@ export function DistribusiTable({
             </Button>
           </div>
         </div>
-      )}
 
       {/* Mark Selesai Confirmation */}
     </div>

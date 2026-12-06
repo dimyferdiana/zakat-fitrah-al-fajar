@@ -1,30 +1,24 @@
-import { useState, useCallback, useId } from 'react';
+import { useState, useCallback, useId, useRef, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
-import { offlineStore } from '@/lib/offlineStore';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '@/components/ui/badge';
-import { Loader2, Plus, Trash2, ChevronsUpDown, UserPlus, Receipt } from 'lucide-react';
+import { Loader2, Trash2, Receipt } from 'lucide-react';
 import { format } from 'date-fns';
 import { submitBulk } from '@/hooks/useBulkPembayaran';
 import { BulkTandaTerima } from './BulkTandaTerima';
 import type { BulkRow, BulkResult } from '@/types/bulk';
+import type { BulkZakatRow } from '@/types/bulkZakat';
+import { ContactPicker } from '@/components/data-master/ContactPicker';
+import { contactError, useContactMutation } from '@/hooks/useContacts';
+import type { ContactSummary } from '@/hooks/useContacts';
+import { useAuth } from '@/lib/auth';
+import { readOfflineBulkDraft, writeOfflineBulkDraft } from '@/lib/offlinePendingBulk';
 
 const OFFLINE_MODE = import.meta.env.VITE_OFFLINE_MODE === 'true';
-
-interface MuzakkiOption {
-  id: string;
-  nama_kk: string;
-}
 
 interface BulkHistoryItem {
   id: string;
@@ -49,14 +43,20 @@ interface BulkBerasRecord {
 
 interface BulkPemasukanFormProps {
   tahunZakatId: string;
+  onBusyChange?: (busy: boolean) => void;
   /** Max rows per submission. Reads from admin settings; default 10. */
   rowLimit?: number;
 }
 
-function makeEmptyRow(muzakkiId: string | null, muzakkiNama: string): BulkRow {
+function makeEmptyRow(muzakkiId: string | null, muzakkiNama: string): BulkZakatRow {
   return {
     muzakkiId,
     muzakkiNama,
+    jumlahJiwa: 1,
+    cakupan: 'diri_sendiri',
+    penanggungJawabId: null,
+    penanggungJawabNama: null,
+    namaCakupan: '',
     zakatFitrahBeras: null,
     zakatFitrahUang: null,
     zakatMaalBeras: null,
@@ -68,7 +68,7 @@ function makeEmptyRow(muzakkiId: string | null, muzakkiNama: string): BulkRow {
 
 function generateReceiptNo(): string {
   const date = format(new Date(), 'yyyyMMdd');
-  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const rand = crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase();
   return `BULK-${date}-${rand}`;
 }
 
@@ -89,49 +89,35 @@ const NUM_COLS = [
 
 type NumColKey = (typeof NUM_COLS)[number]['key'];
 
-export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukanFormProps) {
+export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10, onBusyChange }: BulkPemasukanFormProps) {
   const formId = useId();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const storageKey = `zakat-bulk-pending:${user?.id ?? 'unknown'}`;
+  const [saved] = useState(() => {
+    if (!user?.id) return null;
+    if (OFFLINE_MODE) return readOfflineBulkDraft(storageKey);
+    try { const value = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null'); return value && Array.isArray(value.rows) && value.batch?.id && value.batch?.receipt && value.batch?.date && value.batch?.year ? value as { rows: BulkZakatRow[]; batch: { id: string; receipt: string; date: string; year: string } } : null; } catch { return null; }
+  });
 
-  const [rows, setRows] = useState<BulkRow[]>([]);
+  const [rows, setRows] = useState<BulkZakatRow[]>(saved?.rows ?? []);
+  const [legacyBatch, setLegacyBatch] = useState(!!saved?.rows.some(row => row.jumlahJiwa === undefined));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
   const [result, setResult] = useState<BulkResult | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
+  const [lockedBatch, setLockedBatch] = useState<{ id: string; receipt: string; date: string; year: string } | null>(saved?.batch ?? null);
+  const [contactCandidate, setContactCandidate] = useState<ContactSummary | null>(null);
+  const [contactProblem, setContactProblem] = useState('');
+  const contactRequest = useRef(crypto.randomUUID());
+  const contactMutation = useContactMutation();
+  useEffect(() => { onBusyChange?.(isSubmitting || contactMutation.isPending); return () => onBusyChange?.(false); }, [isSubmitting, contactMutation.isPending, onBusyChange]);
 
-  // Muzakki search combobox state
-  const [comboOpen, setComboOpen] = useState(false);
-  const [muzakkiSearch, setMuzakkiSearch] = useState('');
-
-  // Inline new muzakki popover state
-  const [newMuzakkiOpen, setNewMuzakkiOpen] = useState(false);
-  const [newMuzakkiNama, setNewMuzakkiNama] = useState('');
-  const [isCreatingMuzakki, setIsCreatingMuzakki] = useState(false);
   const [reprintLoadingReceiptNo, setReprintLoadingReceiptNo] = useState<string | null>(null);
-
-  const { data: muzakkiOptions = [] } = useQuery<MuzakkiOption[]>({
-    queryKey: ['muzakki-options'],
-    queryFn: async () => {
-      if (OFFLINE_MODE) {
-        return offlineStore
-          .getMuzakkiAll()
-          .map((item) => ({ id: item.id, nama_kk: item.nama_kk }))
-          .sort((a, b) => a.nama_kk.localeCompare(b.nama_kk));
-      }
-
-      const { data, error } = await supabase
-        .from('muzakki')
-        .select('id, nama_kk')
-        .order('nama_kk');
-      if (error) throw error;
-      return (data ?? []) as MuzakkiOption[];
-    },
-    staleTime: 30_000,
-  });
 
   const { data: bulkHistory = [], isLoading: historyLoading } = useQuery<BulkHistoryItem[]>({
     queryKey: ['bulk-submission-history', tahunZakatId],
-    enabled: Boolean(tahunZakatId),
+    enabled: Boolean(tahunZakatId) && !OFFLINE_MODE,
     queryFn: async () => {
       const { data, error } = await supabase
         .from('bulk_submission_logs')
@@ -145,21 +131,21 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
     staleTime: 10_000,
   });
 
-  const alreadyAddedIds = new Set(rows.map((r) => r.muzakkiId).filter(Boolean));
-
-  const filteredMuzakki = muzakkiOptions.filter(
-    (m) =>
-      !alreadyAddedIds.has(m.id) &&
-      m.nama_kk.toLowerCase().includes(muzakkiSearch.toLowerCase())
-  );
-
   // ── Row mutations ─────────────────────────────────────────────────────────
 
   const addRow = useCallback((muzakkiId: string, muzakkiNama: string) => {
     setRows((prev) => [...prev, makeEmptyRow(muzakkiId, muzakkiNama)]);
-    setComboOpen(false);
-    setMuzakkiSearch('');
   }, []);
+
+  const addContact = async (contact: ContactSummary, fresh: boolean) => {
+    if (fresh) { contactRequest.current = crypto.randomUUID(); setContactCandidate(contact); }
+    setContactProblem('');
+    try {
+      const result = await contactMutation.mutateAsync({ name: 'zakat_contact_person_v1', args: { p_request: contactRequest.current, p_contact: contact.id } }) as { muzakki_id: string };
+      if (rows.some(row => row.muzakkiId === result.muzakki_id)) { setContactCandidate(null); toast.error('Kontak ini sudah ada dalam daftar.'); return; }
+      addRow(result.muzakki_id, contact.full_name); setContactCandidate(null);
+    } catch (error) { setContactProblem(contactError(error)); }
+  };
 
   const removeRow = useCallback((idx: number) => {
     setRows((prev) => prev.filter((_, i) => i !== idx));
@@ -183,47 +169,6 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
       return next;
     });
   }, []);
-
-  const createAndAddMuzakki = async () => {
-    const nama = newMuzakkiNama.trim();
-    if (!nama) return;
-    setIsCreatingMuzakki(true);
-    try {
-      if (OFFLINE_MODE) {
-        const created = offlineStore.addMuzakki({
-          nama_kk: nama,
-          alamat: '',
-          no_telp: null,
-        });
-        addRow(created.id, nama);
-        queryClient.invalidateQueries({ queryKey: ['muzakki-options'] });
-        setNewMuzakkiNama('');
-        setNewMuzakkiOpen(false);
-        toast.success(`Muzakki "${nama}" berhasil ditambahkan`);
-        return;
-      }
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data, error } = await (supabase.from('muzakki').insert as any)({
-        nama_kk: nama,
-        alamat: '',
-        no_telp: null,
-      })
-        .select('id')
-        .single();
-      if (error) throw error;
-      const newId: string = data.id;
-      addRow(newId, nama);
-      queryClient.invalidateQueries({ queryKey: ['muzakki-options'] });
-      setNewMuzakkiNama('');
-      setNewMuzakkiOpen(false);
-      toast.success(`Muzakki "${nama}" berhasil ditambahkan`);
-    } catch (err) {
-      toast.error('Gagal membuat muzakki: ' + (err as Error).message);
-    } finally {
-      setIsCreatingMuzakki(false);
-    }
-  };
 
   const handleReprintFromHistory = async (receiptNo: string) => {
     setReprintLoadingReceiptNo(receiptNo);
@@ -310,6 +255,8 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
       const allEmpty = vals.every((v) => v === null || v === 0);
       if (allEmpty) {
         errors[idx] = 'Minimal satu kolom harus diisi';
+      } else if (!legacyBatch && (row.zakatFitrahBeras || row.zakatFitrahUang) && (!Number.isInteger(row.jumlahJiwa) || row.jumlahJiwa < 1 || row.jumlahJiwa > 10000 || !['diri_sendiri', 'keluarga'].includes(row.cakupan) || (row.cakupan === 'diri_sendiri' && row.jumlahJiwa !== 1) || (row.namaCakupan ?? '').split(',').filter(name => name.trim()).length > row.jumlahJiwa)) {
+        errors[idx] = 'Periksa jumlah jiwa dan nama yang dicakup.';
       }
     });
     setRowErrors(errors);
@@ -319,6 +266,9 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
   // ── Submit ────────────────────────────────────────────────────────────────
 
   const handleSubmit = async () => {
+    if (contactCandidate || contactMutation.isPending) return;
+    if (!tahunZakatId) { toast.error('Pilih tahun zakat sebelum menyimpan transaksi.'); return; }
+    if (lockedBatch && lockedBatch.year !== tahunZakatId) { toast.error('Kembalikan tahun zakat semula sebelum mencoba ulang transaksi ini.'); return; }
     if (rows.length === 0) {
       toast.error('Tambahkan minimal satu muzakki');
       return;
@@ -328,8 +278,7 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
       return;
     }
 
-    const { data: auth } = await supabase.auth.getUser();
-    const userId = auth.user?.id;
+    const userId = OFFLINE_MODE ? user?.id : (await supabase.auth.getUser()).data.user?.id;
     if (!userId) {
       toast.error('Sesi tidak valid, silakan login ulang');
       return;
@@ -337,13 +286,23 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
 
     setIsSubmitting(true);
     try {
-      const receiptNo = generateReceiptNo();
+      const batch = lockedBatch ?? { id: crypto.randomUUID(), receipt: generateReceiptNo(), date: format(new Date(), 'yyyy-MM-dd'), year: tahunZakatId };
+      if (OFFLINE_MODE) writeOfflineBulkDraft(storageKey, { rows, batch });
+      else {
+        if (!user?.id) throw new Error('Sesi petugas tidak tersedia.');
+        try { sessionStorage.setItem(storageKey, JSON.stringify({ rows, batch })); } catch { throw new Error('Penyimpanan sesi tidak tersedia; transaksi belum dikirim.'); }
+      }
+      setLockedBatch(batch);
+      const receiptNo = batch.receipt;
       const bulkResult = await submitBulk(rows, {
         operatorId: userId,
         tahunZakatId,
         receiptNo,
         rowLimit,
+        batchId: batch.id, transactionDate: batch.date, legacyBatch,
       });
+
+      await Promise.all(['pemasukan-uang', 'pemasukan-beras', 'muzakki-list', 'muzakki-pemasukan-history', 'bulk-submission-history', 'dashboard-stats', 'monthly-pemasukan', 'stok-check'].map(key => queryClient.invalidateQueries({ queryKey: [key] })));
 
       setResult(bulkResult);
 
@@ -352,11 +311,14 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
         setReceiptOpen(true);
         setRows([]);
         setRowErrors({});
+        setLockedBatch(null);
+        setLegacyBatch(false);
+        if (OFFLINE_MODE) writeOfflineBulkDraft(storageKey, null);
+        if (!OFFLINE_MODE) { try { sessionStorage.removeItem(storageKey); } catch { /* Retry remains safe if the stored batch cannot be removed. */ } }
       } else {
         toast.warning(
           `Tersimpan dengan ${bulkResult.errors.length} error — cek detail di bawah`
         );
-        setReceiptOpen(true);
       }
     } catch (err) {
       toast.error('Gagal submit: ' + (err as Error).message);
@@ -397,6 +359,8 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
 
   return (
     <div className="space-y-4" id={formId}>
+      {lockedBatch && <p role="status" className="rounded-md border p-3 text-sm">Transaksi {lockedBatch.receipt} belum selesai. Pilih tahun semula dan coba lagi untuk melanjutkan tanpa mencatat ulang transaksi yang sudah berhasil.</p>}
+      {legacyBatch && <p className="text-sm text-muted-foreground">Batch lama akan dilanjutkan dengan referensi sebelumnya; cakupan yang tidak dicatat tetap tidak diketahui.</p>}
       {/* Responsive notice for small screens */}
       <div className="block sm:hidden rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
         Mode bulk lebih nyaman digunakan pada layar yang lebih besar.
@@ -404,103 +368,10 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
 
       {/* Toolbar: muzakki search + add new */}
       <div className="flex flex-wrap gap-2 items-center">
-        {/* Existing muzakki combobox */}
-        <Popover open={comboOpen} onOpenChange={setComboOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={atLimit}
-              className="gap-2"
-            >
-              <Plus className="h-4 w-4" />
-              Tambah Muzakki
-              <ChevronsUpDown className="h-3 w-3 opacity-50" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-64 p-0" align="start">
-            <div className="p-2 border-b">
-              <Input
-                placeholder="Cari nama muzakki..."
-                value={muzakkiSearch}
-                onChange={(e) => setMuzakkiSearch(e.target.value)}
-                className="h-8 text-sm"
-                autoFocus
-              />
-            </div>
-            <div className="max-h-52 overflow-y-auto">
-              {filteredMuzakki.length === 0 ? (
-                <p className="p-3 text-xs text-muted-foreground text-center">
-                  Muzakki tidak ditemukan
-                </p>
-              ) : (
-                filteredMuzakki.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className="w-full text-left px-3 py-1.5 text-sm hover:bg-accent cursor-pointer"
-                    onClick={() => { addRow(m.id, m.nama_kk); }}
-                  >
-                    {m.nama_kk}
-                  </button>
-                ))
-              )}
-            </div>
-          </PopoverContent>
-        </Popover>
-
-        {/* Create new muzakki inline */}
-        <Popover open={newMuzakkiOpen} onOpenChange={setNewMuzakkiOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={atLimit}
-              className="gap-2"
-            >
-              <UserPlus className="h-4 w-4" />
-              Muzakki Baru
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-64 p-3 space-y-3" align="start">
-            <p className="text-xs font-medium">Tambah Muzakki Baru</p>
-            <div className="space-y-1">
-              <Label htmlFor={`${formId}-new-nama`} className="text-xs">
-                Nama KK
-              </Label>
-              <Input
-                id={`${formId}-new-nama`}
-                placeholder="Masukkan nama..."
-                value={newMuzakkiNama}
-                onChange={(e) => setNewMuzakkiNama(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') createAndAddMuzakki();
-                }}
-                className="h-8 text-sm"
-              />
-            </div>
-            <div className="flex gap-2 justify-end">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setNewMuzakkiOpen(false);
-                  setNewMuzakkiNama('');
-                }}
-              >
-                Batal
-              </Button>
-              <Button
-                size="sm"
-                onClick={createAndAddMuzakki}
-                disabled={!newMuzakkiNama.trim() || isCreatingMuzakki}
-              >
-                {isCreatingMuzakki && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
-                Simpan
-              </Button>
-            </div>
-          </PopoverContent>
-        </Popover>
+        <div className="space-y-2">
+          <ContactPicker label="Tambah Kontak" disabled={atLimit || contactMutation.isPending || !!lockedBatch || isSubmitting} onSelect={contact => void addContact(contact, true)} />
+          {contactCandidate && <div className="rounded-md border p-2 text-sm"><p>Kontak dipilih: {contactCandidate.full_name} · {contactCandidate.id}</p>{contactMutation.isPending ? <p>Menyiapkan hubungan...</p> : contactProblem ? <div role="alert"><p>{contactProblem}</p><Button type="button" size="sm" variant="outline" onClick={() => void addContact(contactCandidate, false)}>Coba lagi</Button> <Button type="button" size="sm" variant="ghost" onClick={() => { setContactCandidate(null); setContactProblem(''); }}>Batalkan pilihan</Button></div> : null}</div>}
+        </div>
 
         {atLimit && (
           <span className="text-xs text-muted-foreground">
@@ -537,12 +408,13 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
                     {NUM_COLS.map((col) => (
                       <td key={col.key} className="px-1 py-1">
                         <Input
-                          type="number"
+                          selectZeroOnFocus type="number"
                           min="0"
                           step={col.key.endsWith('Beras') ? '0.01' : '1000'}
                           className="h-7 text-right text-xs w-full font-mono"
                           placeholder="—"
                           value={row[col.key] ?? ''}
+                          disabled={!!lockedBatch || isSubmitting}
                           onChange={(e) => updateCell(idx, col.key, e.target.value)}
                         />
                       </td>
@@ -553,11 +425,13 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
                         size="icon"
                         className="h-7 w-7 text-muted-foreground hover:text-red-600"
                         onClick={() => removeRow(idx)}
+                        disabled={!!lockedBatch || isSubmitting}
                       >
                         <Trash2 className="h-3 w-3" />
                       </Button>
                     </td>
                   </tr>
+                  {!legacyBatch && (row.zakatFitrahBeras || row.zakatFitrahUang) && <tr><td /><td colSpan={NUM_COLS.length + 2} className="space-y-2 px-2 py-2"><div className="flex flex-wrap items-end gap-2"><label>Jumlah jiwa<Input aria-label={`Jumlah jiwa ${row.muzakkiNama}`} selectZeroOnFocus type="number" min={1} max={10000} value={row.jumlahJiwa ?? ''} disabled={!!lockedBatch || isSubmitting || row.cakupan === 'diri_sendiri'} onChange={e => setRows(current => current.map((item, i) => i === idx ? { ...item, jumlahJiwa: Number(e.target.value) } : item))} /></label><label>Cakupan<select aria-label={`Cakupan ${row.muzakkiNama}`} value={row.cakupan ?? ''} disabled={!!lockedBatch || isSubmitting} onChange={e => setRows(current => current.map((item, i) => i === idx ? { ...item, cakupan: e.target.value as BulkZakatRow['cakupan'], jumlahJiwa: e.target.value === 'diri_sendiri' ? 1 : item.jumlahJiwa, namaCakupan: e.target.value === 'diri_sendiri' ? '' : item.namaCakupan } : item))}><option value="diri_sendiri">Diri sendiri</option><option value="keluarga">Keluarga</option></select></label><span>Penanggung jawab: {row.penanggungJawabNama || 'sama dengan pembayar'}</span><ContactPicker label={`Pilih penanggung jawab ${row.muzakkiNama}`} disabled={!!lockedBatch || isSubmitting} onSelect={contact => setRows(current => current.map((item, i) => i === idx ? { ...item, penanggungJawabId: contact.id, penanggungJawabNama: contact.full_name } : item))} />{row.penanggungJawabId && <Button type="button" variant="ghost" size="sm" disabled={!!lockedBatch || isSubmitting} onClick={() => setRows(current => current.map((item, i) => i === idx ? { ...item, penanggungJawabId: null, penanggungJawabNama: null } : item))}>Sama dengan pembayar</Button>}</div>{row.cakupan === 'keluarga' && <label>Nama yang dicakup (opsional, pisahkan dengan koma)<Input aria-label={`Nama yang dicakup ${row.muzakkiNama}`} value={row.namaCakupan ?? ''} disabled={!!lockedBatch || isSubmitting} onChange={e => setRows(current => current.map((item, i) => i === idx ? { ...item, namaCakupan: e.target.value } : item))} /></label>}</td></tr>}
                   {rowErrors[idx] && (
                     <tr key={`err-${idx}`} className="bg-red-50">
                       <td />
@@ -575,7 +449,7 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
 
       {rows.length === 0 && (
         <div className="rounded-md border border-dashed py-10 text-center text-sm text-muted-foreground">
-          Belum ada muzakki — klik "Tambah Muzakki" untuk mulai
+          Belum ada muzakki — klik "Tambah Kontak" untuk mulai
         </div>
       )}
 
@@ -602,7 +476,7 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
 
       {/* Submit + re-open receipt */}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {result && (
+        {result?.success && (
           <Button
             variant="outline"
             onClick={() => setReceiptOpen(true)}
@@ -614,11 +488,11 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
         )}
         <Button
           onClick={handleSubmit}
-          disabled={isSubmitting || rows.length === 0}
+          disabled={isSubmitting || rows.length === 0 || !!contactCandidate || contactMutation.isPending}
           className="min-w-[140px]"
         >
           {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          {isSubmitting ? 'Menyimpan...' : 'Simpan & Cetak Resi'}
+          {isSubmitting ? 'Menyimpan...' : lockedBatch ? 'Coba lagi transaksi' : 'Simpan & Cetak Resi'}
         </Button>
       </div>
 
@@ -665,6 +539,7 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
       {result && result.errors.length > 0 && (
         <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs space-y-1">
           <p className="font-semibold text-red-700">Beberapa baris gagal disimpan:</p>
+          <p>Gunakan Coba lagi transaksi. Data yang sudah tersimpan tidak akan dicatat dua kali. Jangan tutup halaman sebelum hasilnya diperiksa.</p>
           {result.errors.map((e, i) => (
             <p key={i} className="text-red-600">{e}</p>
           ))}
@@ -672,7 +547,7 @@ export function BulkPemasukanForm({ tahunZakatId, rowLimit = 10 }: BulkPemasukan
       )}
 
       {/* Receipt dialog */}
-      {result && (
+      {result?.success && (
         <BulkTandaTerima
           open={receiptOpen}
           onOpenChange={setReceiptOpen}

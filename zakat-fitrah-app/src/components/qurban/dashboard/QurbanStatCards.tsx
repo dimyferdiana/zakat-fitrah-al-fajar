@@ -43,7 +43,7 @@ export function QurbanStatCards({ stats }: QurbanStatCardsProps) {
   return (
     <div className="space-y-4">
       {/* Top row: animals + participants */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Total Sapi"
           value={stats.totalSapi}
@@ -57,12 +57,14 @@ export function QurbanStatCards({ stats }: QurbanStatCardsProps) {
           icon={GoatIcon}
         />
         <StatCard
-          title="Total Peserta"
+          title="Total Share"
           value={stats.totalPeserta}
-          description="peserta terdaftar"
+          description="slot yang terisi"
           icon={Users}
         />
+        <StatCard title="Peserta Unik" value={stats.uniqueParticipants} description="Kontak peserta yang sudah terhubung" icon={Users} />
       </div>
+      {(stats.unmappedShares > 0 || (stats.legacyRegistrationsPending ?? 0) > 0 || (stats.legacyParticipantsPending ?? 0) > 0) && <p className="text-sm text-muted-foreground">{stats.unmappedShares} share belum terhubung ke Kontak{stats.legacyRegistrationsPending != null && ` · ${stats.legacyRegistrationsPending} registrasi lama dan ${stats.legacyParticipantsPending ?? 0} peserta sumber belum ditautkan`}. Data yang belum dipetakan tidak dihitung sebagai individu unik.</p>}
 
       {/* Bottom row: Sapi card (left) + Domba card (right) */}
       <div className="grid grid-cols-2 gap-4">
@@ -74,15 +76,15 @@ export function QurbanStatCards({ stats }: QurbanStatCardsProps) {
           </CardHeader>
           <CardContent className="space-y-1">
             <div className="text-2xl font-bold">{formatCurrency(stats.nominalSapi)}</div>
-            <p className="text-xs text-muted-foreground">nominal sapi terkumpul</p>
+            <p className="text-xs text-muted-foreground">total nominal share sapi</p>
             <div className="mt-2 space-y-0.5 text-xs text-muted-foreground">
               <div className="flex justify-between">
                 <span>Total Sapi</span>
                 <span className="font-medium text-foreground">{stats.totalSapi} ekor</span>
               </div>
               <div className="flex justify-between">
-                <span>Peserta</span>
-                <span className="font-medium text-foreground">{stats.pesertaSapi} orang</span>
+                <span>Share terisi</span>
+                <span className="font-medium text-foreground">{stats.pesertaSapi} share</span>
               </div>
               <div className="flex justify-between">
                 <span>Sisa Slot</span>
@@ -100,15 +102,15 @@ export function QurbanStatCards({ stats }: QurbanStatCardsProps) {
           </CardHeader>
           <CardContent className="space-y-1">
             <div className="text-2xl font-bold">{formatCurrency(stats.nominalDomba)}</div>
-            <p className="text-xs text-muted-foreground">nominal domba terkumpul</p>
+            <p className="text-xs text-muted-foreground">total nominal share kambing</p>
             <div className="mt-2 space-y-0.5 text-xs text-muted-foreground">
               <div className="flex justify-between">
                 <span>Total Domba</span>
                 <span className="font-medium text-foreground">{stats.totalKambing} ekor</span>
               </div>
               <div className="flex justify-between">
-                <span>Peserta</span>
-                <span className="font-medium text-foreground">{stats.pesertaDomba} orang</span>
+                <span>Share terisi</span>
+                <span className="font-medium text-foreground">{stats.pesertaDomba} share</span>
               </div>
               <div className="flex justify-between">
                 <span>Sisa Slot</span>
@@ -124,7 +126,7 @@ export function QurbanStatCards({ stats }: QurbanStatCardsProps) {
         <StatCard
           title="Total Nominal"
           value={formatCurrency(stats.totalNominal)}
-          description="total nominal terkumpul (sapi + domba)"
+          description="total nominal share, termasuk yang belum dibayar"
           icon={Wallet}
         />
       </div>

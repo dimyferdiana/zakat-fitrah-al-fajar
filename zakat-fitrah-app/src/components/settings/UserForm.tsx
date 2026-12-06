@@ -29,11 +29,14 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch.tsx';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import { contactRpc } from '@/hooks/useContacts';
 
 const formSchema = z.object({
   nama_lengkap: z.string().min(3, { message: 'Nama lengkap minimal 3 karakter' }),
   email: z.string().email({ message: 'Format email tidak valid' }),
-  role: z.enum(['admin', 'petugas'], {
+  role: z.enum(['admin', 'petugas', 'viewer'], {
     message: 'Pilih salah satu role',
   }),
   password: z
@@ -50,7 +53,7 @@ interface User {
   id: string;
   email: string;
   nama_lengkap: string;
-  role: 'admin' | 'petugas';
+  role: 'admin' | 'petugas' | 'viewer';
   is_active: boolean;
 }
 
@@ -69,6 +72,7 @@ export function UserForm({
   editData,
   isSubmitting,
 }: UserFormProps) {
+  const account = useQuery({queryKey:['account-review-detail',editData?.id],enabled:open && !!editData && import.meta.env.VITE_OFFLINE_MODE !== 'true',queryFn:()=>contactRpc<{linked_contact_id:string|null}>('contact_account_review_detail_v1',{p_user:editData!.id})});
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: {
@@ -132,9 +136,11 @@ export function UserForm({
                 <FormItem>
                   <FormLabel>Nama Lengkap *</FormLabel>
                   <FormControl>
-                    <Input placeholder="Ahmad Abdullah" {...field} />
+                    <Input placeholder="Ahmad Abdullah" {...field} readOnly={isEditMode && (account.isLoading || account.isError || !!account.data?.linked_contact_id)} />
                   </FormControl>
                   <FormMessage />
+                  {account.data?.linked_contact_id && <FormDescription>Identitas dikelola di <Link className="underline" to={`/data-master/kontak?contact=${account.data.linked_contact_id}`}>Kontak</Link>.</FormDescription>}
+                  {account.isError && <FormDescription>Hubungan Kontak belum dapat diperiksa.</FormDescription>}
                 </FormItem>
               )}
             />
@@ -155,7 +161,7 @@ export function UserForm({
                     />
                   </FormControl>
                   {isEditMode && (
-                    <FormDescription>Email tidak dapat diubah</FormDescription>
+                    <FormDescription>Email login diubah melalui pemulihan akses pada Data Master → Pengguna.</FormDescription>
                   )}
                   <FormMessage />
                 </FormItem>
@@ -178,6 +184,7 @@ export function UserForm({
                     <SelectContent>
                       <SelectItem value="admin">Admin</SelectItem>
                       <SelectItem value="petugas">Petugas</SelectItem>
+                      <SelectItem value="viewer">Viewer</SelectItem>
                     </SelectContent>
                   </Select>
                   <FormDescription>
@@ -222,12 +229,13 @@ export function UserForm({
                     <div className="space-y-0.5">
                       <FormLabel className="text-base">Status Aktif</FormLabel>
                       <FormDescription>
-                        User non-aktif tidak dapat login
+                        Ubah status melalui tombol pada daftar pengguna agar dampaknya dapat ditinjau.
                       </FormDescription>
                     </div>
                     <FormControl>
                       <Switch
                         checked={field.value}
+                        disabled
                         onCheckedChange={field.onChange}
                       />
                     </FormControl>

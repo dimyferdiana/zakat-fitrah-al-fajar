@@ -21,6 +21,9 @@ export function useQurbanEventList() {
 interface CreateQurbanEventInput {
   nama: string
   tanggal: string
+  kupon_sapi_per_bagian: number
+  kupon_kambing: number
+  kupon_mustahik: number
   catatan?: string
 }
 
@@ -28,6 +31,9 @@ interface UpdateQurbanEventInput {
   id: string
   nama: string
   tanggal: string
+  kupon_sapi_per_bagian: number
+  kupon_kambing: number
+  kupon_mustahik: number
   catatan?: string
 }
 
@@ -44,6 +50,9 @@ export function useCreateQurbanEvent() {
         .insert({
           nama: input.nama,
           tanggal: input.tanggal,
+          kupon_sapi_per_bagian: input.kupon_sapi_per_bagian,
+          kupon_kambing: input.kupon_kambing,
+          kupon_mustahik: input.kupon_mustahik,
           catatan: input.catatan ?? null,
           created_by: user.id,
         })
@@ -55,6 +64,8 @@ export function useCreateQurbanEvent() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['qurban-events'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       toast.success('Event qurban berhasil dibuat')
     },
     onError: (error: Error) => {
@@ -76,6 +87,9 @@ export function useUpdateQurbanEvent() {
         .update({
           nama: input.nama,
           tanggal: input.tanggal,
+          kupon_sapi_per_bagian: input.kupon_sapi_per_bagian,
+          kupon_kambing: input.kupon_kambing,
+          kupon_mustahik: input.kupon_mustahik,
           catatan: input.catatan ?? null,
           updated_at: new Date().toISOString(),
         })
@@ -88,6 +102,8 @@ export function useUpdateQurbanEvent() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['qurban-events'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       toast.success('Event qurban berhasil diperbarui')
     },
     onError: (error: Error) => {
@@ -122,6 +138,8 @@ export function useDeleteQurbanEvent() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['qurban-events'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       toast.success('Event qurban berhasil dihapus')
     },
     onError: (error: Error) => {

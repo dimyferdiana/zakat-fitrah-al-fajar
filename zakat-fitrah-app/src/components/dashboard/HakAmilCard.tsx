@@ -1,12 +1,4 @@
-import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   Table,
   TableBody,
@@ -19,18 +11,9 @@ import { Badge } from '@/components/ui/badge';
 import { CircleDollarSign } from 'lucide-react';
 import {
   useHakAmilDateRangeSummary,
-  getDateRangeForPeriod,
-  type HakAmilPeriod,
+  useHakAmilYearlySummary,
 } from '@/hooks/useHakAmil';
 import type { HakAmilKategori } from '@/types/database.types';
-
-const PERIOD_OPTIONS: { value: HakAmilPeriod; label: string }[] = [
-  { value: 'this_month', label: 'Bulan Ini' },
-  { value: 'last_month', label: 'Bulan Lalu' },
-  { value: 'this_quarter', label: 'Kuartal Ini' },
-  { value: 'this_semester', label: 'Semester Ini' },
-  { value: 'this_year', label: 'Tahun Ini' },
-];
 
 const CATEGORY_LABELS: Record<HakAmilKategori, string> = {
   zakat_fitrah: 'Zakat Fitrah',
@@ -59,17 +42,14 @@ const formatWeight = (value: number) =>
 
 interface HakAmilCardProps {
   tahunZakatId?: string;
+  range?: { startDate: string; endDate: string; label: string };
 }
 
-export function HakAmilCard({ tahunZakatId }: HakAmilCardProps) {
-  const [period, setPeriod] = useState<HakAmilPeriod>('this_month');
-  const { startDate, endDate, label } = getDateRangeForPeriod(period);
-
-  const { data: summary, isLoading } = useHakAmilDateRangeSummary(
-    tahunZakatId,
-    startDate,
-    endDate
-  );
+export function HakAmilCard({ tahunZakatId, range }: HakAmilCardProps) {
+  const ranged = useHakAmilDateRangeSummary(tahunZakatId, range?.startDate, range?.endDate);
+  const yearly = useHakAmilYearlySummary(tahunZakatId);
+  const { data: summary, isLoading, isError, refetch } = range ? ranged : yearly;
+  const label = range?.label ?? 'Seluruh tahun zakat';
 
   return (
     <Card className="md:col-span-2 lg:col-span-3">
@@ -79,28 +59,17 @@ export function HakAmilCard({ tahunZakatId }: HakAmilCardProps) {
           <p className="text-xs text-muted-foreground mt-1">{label}</p>
         </div>
         <div className="flex items-center gap-2">
-          <Select value={period} onValueChange={(v) => setPeriod(v as HakAmilPeriod)}>
-            <SelectTrigger className="h-8 w-[160px] text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PERIOD_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
           <CircleDollarSign className="h-4 w-4 text-muted-foreground shrink-0" />
         </div>
       </CardHeader>
 
       <CardContent>
+        {!!summary?.rekonsiliasi_belum_ditinjau?.count && <p role="alert" className="mb-3 text-sm">{summary.rekonsiliasi_belum_ditinjau.count} rekonsiliasi belum berkategori dan belum dihitung. Tinjau di Pengaturan.</p>}
         {isLoading ? (
           <div className="flex items-center justify-center py-8">
             <div className="text-sm text-muted-foreground">Memuat data...</div>
           </div>
-        ) : !summary || summary.grand_total_hak_amil === 0 ? (
+        ) : isError ? <div role="alert">Ringkasan belum dapat dimuat. <button className="underline" onClick={() => void refetch()}>Coba lagi</button></div> : !summary || (summary.grand_total_hak_amil === 0 && !summary.beras_metrics?.total_bruto_kg) ? (
           <div className="flex flex-col items-center justify-center py-8 text-center">
             <p className="text-sm text-muted-foreground">
               Belum ada data hak amil untuk periode ini

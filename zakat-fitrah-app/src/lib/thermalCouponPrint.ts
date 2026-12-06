@@ -7,6 +7,7 @@ export interface ThermalCouponData {
   qrSvgElement: SVGElement
   couponNumber: string
   couponType: 'muzakki' | 'mustahik'
+  isShareProof?: boolean
   mosqueName: string
   rows: ThermalCouponRow[]
 }
@@ -19,7 +20,7 @@ export function printThermalCoupon(data: ThermalCouponData): void {
   const svgStr = new XMLSerializer().serializeToString(svgClone)
 
   const title =
-    data.couponType === 'muzakki'
+    data.isShareProof
       ? 'Bukti Pendaftaran Qurban'
       : 'Kupon Distribusi Daging Qurban'
 

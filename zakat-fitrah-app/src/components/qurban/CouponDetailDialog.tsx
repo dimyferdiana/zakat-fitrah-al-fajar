@@ -12,11 +12,12 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Printer, Share2 } from 'lucide-react'
+import { Download, Printer, Share2 } from 'lucide-react'
 import type { QurbanCoupon } from '@/types/qurban'
 import { CouponShareImage } from '@/components/qurban/CouponShareImage'
-import { shareCouponImage } from '@/lib/couponExport'
+import { exportCouponImage, shareCouponImage } from '@/lib/couponExport'
 import { printThermalCoupon } from '@/lib/thermalCouponPrint'
+import { assertCouponDocumentCurrent } from '@/hooks/useQurbanCoupons'
 
 interface CouponDetailDialogProps {
   open: boolean
@@ -63,7 +64,6 @@ export function CouponDetailDialog({
   open,
   onOpenChange,
   coupon,
-  recipientName,
   eventName,
   animalInfo,
   nominal,
@@ -74,6 +74,11 @@ export function CouponDetailDialog({
   const [isSharing, setIsSharing] = useState(false)
 
   if (!coupon) return null
+
+  const recipientName = coupon.document_identity?.identity_name ?? 'Identitas belum ditinjau'
+  const canExport = !!coupon.document_identity?.verified
+  const safeCouponNumber = coupon.coupon_number.replace(/[^a-zA-Z0-9_-]/g, '_')
+  const identityLabel = coupon.document_identity?.identity_version ? `${coupon.document_identity.identity_action === 'mapped' ? 'Pemetaan' : 'Koreksi'} #${coupon.document_identity.identity_version}` : 'Identitas penerbitan'
 
   const isExpired = coupon.status === 'active' && new Date(coupon.expires_at) < new Date()
 
@@ -91,25 +96,29 @@ export function CouponDetailDialog({
     if (!shareImageRef.current || !coupon) return
     setIsSharing(true)
     try {
+      await assertCouponDocumentCurrent(coupon)
       await shareCouponImage(
         shareImageRef.current.firstElementChild as HTMLElement,
-        `kupon-${coupon.coupon_number}.png`
+        `kupon-${safeCouponNumber}.png`
       )
-    } catch {
-      toast.error('Gagal membagikan kupon')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Gagal membagikan kupon')
     } finally {
       setIsSharing(false)
     }
   }
 
-  const handlePrintThermal = () => {
+  const handlePrintThermal = async () => {
     if (!coupon || !qrWrapperRef.current) return
+    try { await assertCouponDocumentCurrent(coupon) } catch (error) { toast.error(error instanceof Error ? error.message : 'Gagal memeriksa kupon'); return }
     const svgEl = qrWrapperRef.current.querySelector('svg')
     if (!svgEl) return
 
     const rows = [
       { label: 'Nama', value: recipientName },
       { label: 'Event', value: eventName },
+      { label: 'Identitas', value: identityLabel },
+      { label: 'Status', value: coupon.status },
     ]
     if (animalInfo) rows.push({ label: 'Hewan', value: animalInfo })
     if (nominal) rows.push({ label: 'Nominal', value: `Rp ${nominal.toLocaleString('id-ID')}` })
@@ -121,9 +130,24 @@ export function CouponDetailDialog({
       qrSvgElement: svgEl as SVGElement,
       couponNumber: coupon.coupon_number,
       couponType: coupon.recipient_type as 'muzakki' | 'mustahik',
+      isShareProof: !!coupon.qurban_share_id,
       mosqueName: 'Masjid Al-Fajar',
       rows,
     })
+  }
+
+  const handlePdf = async () => {
+    if (!shareImageRef.current) return
+    setIsSharing(true)
+    try {
+      await assertCouponDocumentCurrent(coupon)
+      const blob = await exportCouponImage(shareImageRef.current.firstElementChild as HTMLElement)
+      const { jsPDF } = await import('jspdf')
+      const pdf = new jsPDF({ unit: 'mm', format: [100, 140] })
+      pdf.addImage(new Uint8Array(await blob.arrayBuffer()), 'PNG', 0, 0, 100, 140)
+      pdf.save(`kupon-${safeCouponNumber}.pdf`)
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Gagal mengunduh PDF') }
+    finally { setIsSharing(false) }
   }
 
   return (
@@ -146,6 +170,8 @@ export function CouponDetailDialog({
           </InfoRow>
 
           <InfoRow label="Nama Penerima">{recipientName}</InfoRow>
+          <InfoRow label="Versi Identitas">{identityLabel}</InfoRow>
+          {!canExport && <p role="alert" className="text-sm text-destructive">Identitas belum ditinjau. Tinjau pemetaan kupon sebelum mencetak atau mengunduh.</p>}
 
           <InfoRow label="Event">{eventName}</InfoRow>
 
@@ -185,11 +211,12 @@ export function CouponDetailDialog({
         </div>
 
         <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={handlePrintThermal}>
+          <Button variant="outline" onClick={() => void handlePrintThermal()} disabled={!canExport || isSharing}>
             <Printer className="h-4 w-4 mr-2" />
             Cetak Termal
           </Button>
-          <Button variant="outline" onClick={handleShare} disabled={isSharing}>
+          <Button variant="outline" onClick={() => void handlePdf()} disabled={!canExport || isSharing}><Download className="h-4 w-4 mr-2" />PDF</Button>
+          <Button variant="outline" onClick={handleShare} disabled={!canExport || isSharing}>
             <Share2 className="h-4 w-4 mr-2" />
             {isSharing ? 'Memproses...' : 'Bagikan Kupon'}
           </Button>

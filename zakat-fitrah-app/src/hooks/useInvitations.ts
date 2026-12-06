@@ -26,7 +26,7 @@ export function useInvitationsList() {
         .order('created_at', { ascending: false });
 
       if (error) throw error;
-      return data as UserInvitation[];
+      return data as (UserInvitation & { contact_id: string | null })[];
     },
   });
 }
@@ -34,7 +34,8 @@ export function useInvitationsList() {
 // Mutation: Create invitation
 interface CreateInvitationParams {
   email: string;
-  role: 'admin' | 'petugas';
+  role: 'admin' | 'petugas' | 'viewer';
+  contactId: string;
 }
 
 interface CreateInvitationResponse {
@@ -52,12 +53,13 @@ export function useCreateInvitation() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ email, role }: CreateInvitationParams) => {
+    mutationFn: async ({ email, role, contactId }: CreateInvitationParams) => {
       const { data, error } = await supabase.functions.invoke('invitation-manager', {
         body: {
           action: 'createInvitation',
           email,
           role,
+          contactId,
         },
       });
 
@@ -83,10 +85,7 @@ export function useRevokeInvitation() {
 
   return useMutation({
     mutationFn: async (invitationId: string) => {
-      const { error } = await supabase
-        .from('user_invitations')
-        .update({ revoked_at: new Date().toISOString() } as never)
-        .eq('id', invitationId);
+      const { error } = await supabase.rpc('contact_invitation_revoke_v1' as never, { p_id: invitationId } as never);
 
       if (error) throw error;
     },
@@ -103,15 +102,16 @@ export function useRevokeInvitation() {
 // Mutation: Re-invite (create new invitation with same email)
 interface ReInviteParams {
   email: string;
-  role: 'admin' | 'petugas';
+  role: 'admin' | 'petugas' | 'viewer';
+  contactId: string;
 }
 
 export function useReInvite() {
   const createInvitationMutation = useCreateInvitation();
   
   return useMutation({
-    mutationFn: async ({ email, role }: ReInviteParams) => {
-      return createInvitationMutation.mutateAsync({ email, role });
+    mutationFn: async ({ email, role, contactId }: ReInviteParams) => {
+      return createInvitationMutation.mutateAsync({ email, role, contactId });
     },
   });
 }
@@ -150,7 +150,11 @@ export async function registerUserWithInvitation({ token, email, password }: Reg
   });
 
   if (error) {
-    throw new Error(error.message || 'Registration failed');
+    let message = 'Pendaftaran belum selesai. Coba lagi dengan password yang sama.';
+    if ('context' in error && error.context instanceof Response) {
+      try { const body = await error.context.clone().json(); if (typeof body.error === 'string') message = body.error; } catch { /* network errors may have no JSON body */ }
+    }
+    throw new Error(message);
   }
 
   return data;

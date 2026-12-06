@@ -1,3 +1,4 @@
+import { useRegisterSettingsDraft } from '@/components/settings/SettingsDraftContext'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -32,7 +33,7 @@ const orgSchema = z.object({
 
 type OrgFormValues = z.infer<typeof orgSchema>
 
-export function DataMasterUPZSettings() {
+export function DataMasterUPZSettings({ section = 'all', externalActions = false }: { section?: 'all' | 'organization' | 'units'; externalActions?: boolean }) {
   const { data: orgSettings, isLoading: isOrgLoading } = useOrgSettings()
   const { data: upzUnits = [], isLoading: isUnitsLoading } = useUPZUnitList()
   const updateOrgSettings = useUpdateOrgSettings()
@@ -66,7 +67,10 @@ export function DataMasterUPZSettings() {
       email: values.email || undefined,
       logo_url: orgSettings?.logo_url || undefined,
     })
+    form.reset(values)
   }
+
+  useRegisterSettingsDraft('global-organization', externalActions && section !== 'units', form.formState.isDirty, updateOrgSettings.isPending, () => form.handleSubmit(onSaveOrg)(), () => form.reset());
 
   const handleAddUnit = () => {
     setEditingUnit(null)
@@ -91,7 +95,7 @@ export function DataMasterUPZSettings() {
   return (
     <div className="space-y-6">
       {/* Section 1: Org Info */}
-      <Card>
+      {section !== 'units' && <Card>
         <CardHeader>
           <CardTitle>Informasi Organisasi</CardTitle>
         </CardHeader>
@@ -128,18 +132,19 @@ export function DataMasterUPZSettings() {
                   </FormItem>
                 )} />
               </div>
-              <div className="flex justify-end">
+              {!externalActions && <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" disabled={!form.formState.isDirty || updateOrgSettings.isPending} onClick={() => form.reset()}>Batalkan perubahan</Button>
                 <Button type="submit" disabled={updateOrgSettings.isPending}>
                   {updateOrgSettings.isPending ? 'Menyimpan...' : 'Simpan Pengaturan'}
                 </Button>
-              </div>
+              </div>}
             </form>
           </Form>
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* Section 2: UPZ Units */}
-      <Card>
+      {section !== 'organization' && <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>Unit UPZ / Amil</CardTitle>
@@ -192,7 +197,7 @@ export function DataMasterUPZSettings() {
             </Table>
           )}
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* UPZ Unit Form Dialog */}
       <UPZUnitForm

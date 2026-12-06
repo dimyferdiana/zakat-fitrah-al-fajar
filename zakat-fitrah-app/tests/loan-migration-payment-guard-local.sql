@@ -19,6 +19,12 @@ BEGIN
   INSERT INTO auth.sessions(id,user_id) VALUES(actor,actor);
   INSERT INTO public.users(id,nama_lengkap,email,role,is_active) VALUES(actor,'Admin uji',actor::text||'@example.test','admin',true);
   INSERT INTO public.muzakki(id,nama_kk,nama_lengkap,alamat,jenis_identitas,identitas_terverifikasi) VALUES(person,'Uji','Uji','Alamat','individu',true);
+  -- Identitas dan akun sintetis mengikuti prasyarat Kontak yang berlaku.
+  PERFORM set_config('request.jwt.claim.sub',actor::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',actor,'session_id',actor)::text,true);
+  INSERT INTO public.contacts(id,full_name) VALUES(person,'Nasabah fixture');
+  INSERT INTO public.contact_source_mappings(source_system,source_table,source_id,source_version,source_kind,status,contact_id) VALUES('legacy','muzakki',person::text,'fixture','individual','linked',person);
+  INSERT INTO public.contact_account_links(auth_user_id,contact_id,created_by,reason) VALUES(borrower,person,actor,'Fixture regresi');
   INSERT INTO public.loan_customers(id,person_id,auth_user_id,created_by) VALUES(customer,person,borrower,actor);
   INSERT INTO public.loans(id,loan_number,customer_id,purpose,principal,status,migration_cutoff,opening_balance,created_by)
     VALUES(loan,'MIG-'||loan::text,customer,'Uji',1000,'needs_reconciliation',today-1,800,actor),

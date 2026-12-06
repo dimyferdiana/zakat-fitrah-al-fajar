@@ -9,24 +9,26 @@ interface User {
   id: string;
   email: string;
   nama_lengkap: string;
-  role: 'admin' | 'petugas';
+  role: 'admin' | 'petugas' | 'viewer';
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  contact_id?: string | null;
 }
 
 interface CreateUserInput {
   email: string;
   nama_lengkap: string;
-  role: 'admin' | 'petugas';
+  role: 'admin' | 'petugas' | 'viewer';
   password: string;
 }
 
 interface UpdateUserInput {
   id: string;
   nama_lengkap: string;
-  role: 'admin' | 'petugas';
+  role: 'admin' | 'petugas' | 'viewer';
   is_active: boolean;
+  identityManaged?: boolean;
 }
 
 function mapUserMutationError(error: Error): string {
@@ -49,6 +51,11 @@ export function useUsersList() {
   return useQuery({
     queryKey: ['users-list'],
     queryFn: async (): Promise<User[]> => {
+      if (import.meta.env.VITE_OFFLINE_MODE !== 'true') {
+        const { data, error } = await untypedSchemaClient.rpc('contact_staff_list_v1');
+        if (error) throw error;
+        return (data || []) as User[];
+      }
       const { data, error } = await supabase
         .from('users')
         .select('*')
@@ -132,7 +139,7 @@ export function useUpdateUser() {
   return useMutation({
     mutationFn: async (input: UpdateUserInput) => {
       const { data, error } = await untypedSchemaClient.from('users').update({
-        nama_lengkap: input.nama_lengkap,
+        ...(input.identityManaged ? {} : { nama_lengkap: input.nama_lengkap }),
         role: input.role,
         is_active: input.is_active,
         updated_at: new Date().toISOString(),

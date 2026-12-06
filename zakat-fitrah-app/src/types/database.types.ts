@@ -1217,6 +1217,9 @@ export type Database = {
       }
       qurban_events: {
         Row: {
+          kupon_sapi_per_bagian: number
+          kupon_kambing: number
+          kupon_mustahik: number
           catatan: string | null
           created_at: string
           created_by: string | null
@@ -1226,6 +1229,9 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          kupon_sapi_per_bagian?: number
+          kupon_kambing?: number
+          kupon_mustahik?: number
           catatan?: string | null
           created_at?: string
           created_by?: string | null
@@ -1235,6 +1241,9 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          kupon_sapi_per_bagian?: number
+          kupon_kambing?: number
+          kupon_mustahik?: number
           catatan?: string | null
           created_at?: string
           created_by?: string | null
@@ -1335,6 +1344,16 @@ export type Database = {
         Row: {
           animal_id: string
           catatan: string | null
+          contact_id: string | null
+          event_id: string | null
+          registrant_contact_id: string | null
+          payer_contact_id: string | null
+          legacy_behalf_name: string | null
+          legacy_source_context: Json | null
+          identitas_snapshot: Json | null
+          context_snapshot: Json | null
+          representative_contact_id: string | null
+          payment_note: string | null
           created_at: string
           created_by: string | null
           id: string

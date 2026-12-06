@@ -30,7 +30,7 @@ function CustomerAccess({ customer }: { customer:Customer }) {
     if(!email.trim() || !emailField.current?.validity.valid || secret.length<8 || secret.length>72){setFormError('Isi email yang valid dan password 8–72 karakter.');(!email.trim() || !emailField.current?.validity.valid ? emailField : password).current?.focus();return;}
     setPending(true);
     try {const {data,error}=await client.functions.invoke('loan-customer-account',{body:{customerId:customer.id,email:email.trim(),password:secret}});if(error || !data?.success)throw new Error();setEmail('');if(password.current)password.current.value='';setFormError('');updated();toast.success('Akun nasabah berhasil dibuat.');}
-    catch {setFormError('Akun tidak dapat dibuat. Periksa data dan coba lagi.');toast.error('Akun tidak dapat dibuat. Periksa data dan coba lagi.');} finally {setPending(false);}
+    catch {setFormError('Akun belum selesai dibuat. Periksa Kontak nasabah, lalu coba lagi dengan email dan password yang sama.');toast.error('Akun belum selesai dibuat. Periksa Kontak dan coba lagi.');} finally {setPending(false);}
   }
   return <Card data-testid="loan-account-panel"><CardHeader><CardTitle>Akses Akun</CardTitle></CardHeader><CardContent className="space-y-4">
     <p className="break-words text-sm">Nasabah: <strong>{customer.person?.nama_lengkap || customer.person?.nama_kk || 'Nasabah'}</strong> · ID <span className="break-all">{customer.id}</span></p>

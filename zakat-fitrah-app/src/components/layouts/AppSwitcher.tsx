@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ChevronsUpDown, Check, Wheat, Beef, Database, HandCoins } from 'lucide-react'
+import { ChevronsUpDown, Check, Wheat, Beef, Database, HandCoins, Grid2X2 } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,7 +15,6 @@ import {
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
 import { useAppStore } from '@/store/appStore'
-import { BRANDING } from '@/lib/branding'
 import { useAuth } from '@/lib/auth'
 
 type AppMode = 'zakat' | 'qurban' | 'data-master' | 'pinjaman'
@@ -31,7 +30,7 @@ interface AppConfig {
 const apps: AppConfig[] = [
   {
     mode: 'zakat',
-    name: BRANDING.SIDEBAR_APP_NAME,
+    name: 'Zakat',
     description: 'Manajemen Zakat Fitrah',
     icon: Wheat,
     defaultPath: '/dashboard',
@@ -48,7 +47,7 @@ const apps: AppConfig[] = [
     name: 'Data Master',
     description: 'Manajemen Data Induk',
     icon: Database,
-    defaultPath: '/data-master/warga',
+    defaultPath: '/data-master/kontak',
   },
   {
     mode: 'pinjaman',
@@ -101,6 +100,12 @@ export function AppSwitcher() {
             <DropdownMenuLabel className="text-xs text-muted-foreground">
               Pilih Aplikasi
             </DropdownMenuLabel>
+            <DropdownMenuItem onClick={() => navigate('/')} className="gap-2 p-2">
+              <div className="flex size-6 items-center justify-center rounded-sm border">
+                <Grid2X2 className="size-3.5 shrink-0" />
+              </div>
+              Menu utama
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             {apps.map((app) => {
               const AppIcon = app.icon

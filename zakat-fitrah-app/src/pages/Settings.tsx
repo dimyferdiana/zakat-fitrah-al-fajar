@@ -45,6 +45,7 @@ import {
   useToggleUserActive,
 } from '@/hooks/useUsers';
 import { useAuth } from '@/lib/auth';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 
 type HakAmilValues = Parameters<ComponentProps<typeof HakAmilConfigForm>['onSubmit']>[0];
 type NilaiZakatValues = Parameters<ComponentProps<typeof NilaiZakatForm>['onSubmit']>[0];
@@ -67,10 +68,11 @@ interface User {
   id: string;
   email: string;
   nama_lengkap: string;
-  role: 'admin' | 'petugas';
+  role: 'admin' | 'petugas' | 'viewer';
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  contact_id?: string | null;
 }
 
 type HakAmilRow = {
@@ -81,12 +83,13 @@ type HakAmilRow = {
   updated_at: string;
 };
 
-export default function Settings() {
+export default function Settings({ initialTab = 'profile', selectionVersion = 0, embedded = false }: { initialTab?: string; selectionVersion?: number; embedded?: boolean }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const isAdmin = user?.role === 'admin';
 
-  const [activeTab, setActiveTab] = useState('profile');
+  const [activeTab, setActiveTab] = useState(initialTab);
+  useEffect(() => { setActiveTab(initialTab); }, [initialTab, selectionVersion]);
   const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
@@ -104,6 +107,7 @@ export default function Settings() {
   // User Management state
   const [userFormOpen, setUserFormOpen] = useState(false);
   const [editUser, setEditUser] = useState<User | null>(null);
+  const [statusUser, setStatusUser] = useState<{id:string;is_active:boolean}|null>(null);
 
   // Invitation state
   const [invitationFormOpen, setInvitationFormOpen] = useState(false);
@@ -390,7 +394,7 @@ export default function Settings() {
 
   const handleSubmitUser = async (data: UserValues) => {
     if (data.id) {
-      await updateUserMutation.mutateAsync({ ...data, id: data.id, is_active: data.is_active ?? editUser?.is_active ?? true });
+      await updateUserMutation.mutateAsync({ ...data, id: data.id, is_active: data.is_active ?? editUser?.is_active ?? true, identityManaged: !!editUser?.contact_id });
     } else {
       await createUserMutation.mutateAsync({ ...data, password: data.password ?? '' });
     }
@@ -458,13 +462,10 @@ export default function Settings() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Pengaturan"
-        description="Kelola nilai zakat dan pengguna sistem"
-      />
+      {!embedded && <PageHeader title="Pengaturan" description="Kelola nilai zakat dan pengguna sistem" />}
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        {isMobile ? (
+        {!embedded && (isMobile ? (
           <Select value={activeTab} onValueChange={setActiveTab}>
             <SelectTrigger className="w-full">
               <SelectValue placeholder="Select a tab" />
@@ -489,7 +490,7 @@ export default function Settings() {
             <TabsTrigger value="hak-amil">Hak Amil</TabsTrigger>
             {isAdmin && <TabsTrigger value="tags">Tags Transaksi</TabsTrigger>}
           </TabsList>
-        )}
+        ))}
 
         {/* Profile Tab */}
         <TabsContent value="profile" className="space-y-4">
@@ -534,12 +535,12 @@ export default function Settings() {
                   <div>
                     <CardTitle>Manajemen User</CardTitle>
                     <CardDescription>
-                      Untuk menambah user baru, gunakan Supabase Dashboard: Authentication → Users → Add User
+                      Tambahkan pengguna melalui undangan yang terhubung ke Kontak.
                     </CardDescription>
                   </div>
-                  <Button onClick={() => handleOpenUserForm()} disabled>
+                  <Button onClick={() => setInvitationFormOpen(true)}>
                     <Plus className="mr-2 h-4 w-4" />
-                    Tambah User (Coming Soon)
+                    Undang Pengguna
                   </Button>
                 </div>
               </CardHeader>
@@ -554,8 +555,9 @@ export default function Settings() {
                   <UserTable
                     data={usersList}
                     isLoading={loadingUsers}
+                    currentUserId={user?.id}
                     onEdit={handleOpenUserForm}
-                    onToggleActive={handleToggleUserActive}
+                    onToggleActive={(id,is_active)=>setStatusUser({id,is_active})}
                   />
                 )}
               </CardContent>
@@ -586,10 +588,6 @@ export default function Settings() {
               </CardContent>
             </Card>
             
-            <InvitationForm 
-              open={invitationFormOpen} 
-              onClose={() => setInvitationFormOpen(false)} 
-            />
           </TabsContent>
         )}
 
@@ -683,6 +681,7 @@ export default function Settings() {
                       {editHakAmilConfig ? 'Edit Konfigurasi' : 'Tambah Konfigurasi Baru'}
                     </h3>
                     <HakAmilConfigForm
+                      externalActions={embedded}
                       tahunOptions={tahunOptions}
                       onSubmit={handleSubmitHakAmilConfig}
                       isSubmitting={saveHakAmilConfigMutation.isPending}
@@ -749,6 +748,8 @@ export default function Settings() {
       </Tabs>
 
       {/* Forms */}
+      <AlertDialog open={!!statusUser} onOpenChange={open=>{if(!open)setStatusUser(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{statusUser?.is_active?'Nonaktifkan akun':'Aktifkan akun'}</AlertDialogTitle><AlertDialogDescription>{statusUser?.is_active?'Sesi dicabut dan akses pengurus maupun nasabah pada akun ini berhenti. Kontak, program dan riwayat tidak berubah.':'Akun dapat masuk kembali sesuai role dan status programnya. Kontak dan program tidak diaktifkan otomatis.'}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Batal</AlertDialogCancel><AlertDialogAction onClick={()=>{if(statusUser)void handleToggleUserActive(statusUser.id,statusUser.is_active);setStatusUser(null)}}>Konfirmasi</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+      {isAdmin && invitationFormOpen && <InvitationForm open onClose={() => setInvitationFormOpen(false)} />}
       <NilaiZakatForm
         open={nilaiZakatFormOpen}
         onOpenChange={setNilaiZakatFormOpen}

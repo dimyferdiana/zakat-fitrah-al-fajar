@@ -1,0 +1,30 @@
+BEGIN;
+DO $$
+DECLARE actor uuid:='00000000-0000-4000-8000-000000000201';
+ viewer uuid:=gen_random_uuid(); contact uuid:=gen_random_uuid(); inactive uuid:=gen_random_uuid(); invitation jsonb; token text:=repeat('a',64); saved uuid;
+BEGIN
+ INSERT INTO auth.users(id,email) VALUES(viewer,viewer::text||'@example.test');
+ INSERT INTO auth.sessions(id,user_id) VALUES(actor,actor) ON CONFLICT DO NOTHING;
+ INSERT INTO auth.sessions(id,user_id) VALUES(viewer,viewer);
+ INSERT INTO public.users(id,email,nama_lengkap,role,is_active) VALUES(viewer,viewer::text||'@example.test','Viewer sintetis','viewer',true);
+ INSERT INTO public.contacts(id,full_name,active) VALUES(contact,'Kontak undangan',true),(inactive,'Kontak nonaktif',false);
+ PERFORM set_config('request.jwt.claim.sub',actor::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',actor::text,'session_id',actor::text)::text,true);
+ invitation:=public.contact_invitation_create_v1(contact,' TEST@Example.Test ','petugas',token);
+ saved:=(invitation->>'id')::uuid;
+ IF invitation->>'email'<>'test@example.test' OR (invitation->>'contact_id')::uuid<>contact OR (invitation->>'created_by')::uuid<>actor OR (invitation->>'expires_at')::timestamptz NOT BETWEEN now()+interval '23 hours 59 minutes' AND now()+interval '24 hours 1 minute' THEN RAISE EXCEPTION 'Data undangan tidak sesuai: %',invitation; END IF;
+ BEGIN PERFORM public.contact_invitation_create_v1(inactive,'test@example.test','petugas',repeat('b',64)); RAISE EXCEPTION 'Kontak nonaktif diterima'; EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%INACTIVE_OR_MISSING_CONTACT%' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.contact_invitation_create_v1(contact,'invalid','petugas',repeat('c',64)); RAISE EXCEPTION 'Email tidak valid diterima'; EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%INVALID_EMAIL%' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.contact_invitation_create_v1(contact,'test@example.test','nasabah',repeat('d',64)); RAISE EXCEPTION 'Role tidak valid diterima'; EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%INVALID_INVITATION%' THEN RAISE; END IF; END;
+ BEGIN UPDATE public.user_invitations SET contact_id=inactive WHERE id=saved; RAISE EXCEPTION 'Kontak undangan dapat diubah'; EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%IMMUTABLE_INVITATION%' THEN RAISE; END IF; END;
+ IF has_table_privilege('authenticated','public.user_invitations','INSERT') OR has_table_privilege('authenticated','public.user_invitations','UPDATE') THEN RAISE EXCEPTION 'Undangan dapat dimodifikasi langsung'; END IF;
+ PERFORM set_config('request.jwt.claim.sub',viewer::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',viewer::text,'session_id',viewer::text)::text,true);
+ BEGIN PERFORM public.contact_invitation_create_v1(contact,'test@example.test','petugas',repeat('e',64)); RAISE EXCEPTION 'Viewer membuat undangan'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.contact_invitation_revoke_v1(saved); RAISE EXCEPTION 'Viewer mencabut undangan'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM set_config('request.jwt.claim.sub',actor::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',actor::text,'session_id',actor::text)::text,true);
+ PERFORM public.contact_invitation_revoke_v1(saved);
+ IF NOT EXISTS(SELECT 1 FROM public.user_invitations WHERE id=saved AND revoked_at IS NOT NULL) THEN RAISE EXCEPTION 'Pencabutan tidak tersimpan'; END IF;
+END $$;
+ROLLBACK;

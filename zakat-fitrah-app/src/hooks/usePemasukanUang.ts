@@ -3,12 +3,12 @@ import { supabase } from '@/lib/supabase';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { toast } from 'sonner';
 import {
-  createHakAmilSnapshot,
   fetchBasisModeForTahun,
   mapKategoriToHakAmil,
   upsertHakAmilSnapshot,
 } from '@/lib/hakAmilSnapshot';
 import { offlineStore } from '@/lib/offlineStore';
+import type { ZakatIntakeContextValue } from '@/lib/zakatIntakeContext';
 
 const financeClient = supabase as unknown as SupabaseClient;
 const OFFLINE_MODE = import.meta.env.VITE_OFFLINE_MODE === 'true';
@@ -22,6 +22,8 @@ export type PemasukanUangKategori =
 export type AkunUang = 'kas' | 'bank';
 
 export interface PemasukanUang {
+  identitas_snapshot?: { nama: string; alamat?: string | null; no_telp?: string | null } | null;
+  konteks_zakat?: ZakatIntakeContextValue | null;
   id: string;
   tahun_zakat_id: string;
   account_id?: string | null;
@@ -40,7 +42,15 @@ export interface PemasukanUang {
 }
 
 export interface PemasukanUangListParams {
+  sortBy?: string; sortOrder?: 'asc' | 'desc';
   tahunZakatId?: string;
+  allYears?: boolean;
+  years?: string[];
+  categories?: PemasukanUangKategori[];
+  accounts?: AkunUang[];
+  tags?: string[];
+  search?: string;
+  muzakkiId?: string;
   kategori?: PemasukanUangKategori | 'semua';
   akun?: AkunUang | 'semua';
   tagId?: string;
@@ -50,7 +60,8 @@ export interface PemasukanUangListParams {
   pageSize?: number;
 }
 
-interface CreatePemasukanInput {
+export interface CreatePemasukanInput {
+  konteks_zakat?: ZakatIntakeContextValue | null;
   tahun_zakat_id: string;
   account_id: string;
   muzakki_id?: string;
@@ -162,7 +173,7 @@ export function usePemasukanUangList(params: PemasukanUangListParams) {
   return useQuery({
     queryKey: ['pemasukan-uang', params],
     queryFn: async (): Promise<{ data: PemasukanUang[]; count: number }> => {
-      if (!params.tahunZakatId) {
+      if (!params.tahunZakatId && !params.allYears && !params.years?.length) {
         return { data: [], count: 0 };
       }
       if (OFFLINE_MODE) return offlineStore.getPemasukanUangList(params);
@@ -170,12 +181,27 @@ export function usePemasukanUangList(params: PemasukanUangListParams) {
       let query = supabase
         .from('pemasukan_uang')
         .select(
-          `*, muzakki:muzakki_id(id, nama_kk), transaction_tags(id, name, color)`,
+          `*, muzakki:muzakki_id(id, nama_kk), transaction_tags(id, name, color), accounts(account_name)`,
           { count: 'exact' }
         )
-        .eq('tahun_zakat_id', params.tahunZakatId)
-        .order('tanggal', { ascending: false })
-        .order('created_at', { ascending: false });
+        .order(params.sortBy ?? 'tanggal', { ascending: params.sortBy ? params.sortOrder !== 'desc' : false })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false });
+
+      if (params.tahunZakatId) query = query.eq('tahun_zakat_id', params.tahunZakatId);
+      if (params.muzakkiId) query = query.eq('muzakki_id', params.muzakkiId);
+      if (params.years?.length) query = query.in('tahun_zakat_id', params.years);
+      if (params.categories?.length) query = query.in('kategori', params.categories);
+      if (params.accounts?.length) query = query.in('akun', params.accounts);
+      if (params.tags?.length) query = query.in('tag_id', params.tags);
+      if (params.search?.trim()) {
+        const term = params.search.trim().replace(/[\\%_]/g, '\\$&');
+        const { data: people, error: peopleError } = await supabase.from('muzakki').select('id').ilike('nama_kk', `%${term}%`);
+        if (peopleError) throw peopleError;
+        const ids = (people ?? []).map(person => person.id);
+        const quotedTerm = term.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        query = ids.length ? query.or(`catatan.ilike."%${quotedTerm}%",muzakki_id.in.(${ids.join(',')})`) : query.ilike('catatan', `%${term}%`);
+      }
 
       if (params.kategori && params.kategori !== 'semua') {
         query = query.eq('kategori', params.kategori);
@@ -207,7 +233,7 @@ export function usePemasukanUangList(params: PemasukanUangListParams) {
       if (error) throw error;
 
       return {
-        data: (data || []) as unknown as PemasukanUang[],
+        data: (data || []).map(item => ({ ...item, tag: item.transaction_tags })) as unknown as PemasukanUang[],
         count: count || 0,
       };
     },
@@ -222,72 +248,17 @@ export function useCreatePemasukanUang() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (input: CreatePemasukanInput) => {
+    mutationFn: async ({ input, requestId }: { input: CreatePemasukanInput; requestId: string }) => {
       if (OFFLINE_MODE) return offlineStore.addPemasukanUang(input);
-      const { data: auth } = await supabase.auth.getUser();
-      const userId = auth.user?.id;
-
-      if (!userId) {
-        throw new Error('User tidak terautentikasi');
-      }
-
-      const payload = {
-        ...input,
-        account_id: input.account_id,
-        muzakki_id: input.muzakki_id || null,
-        catatan: input.catatan || null,
-        created_by: userId,
-        updated_at: new Date().toISOString(),
-      };
-
-      const { data, error } = await financeClient.from('pemasukan_uang').insert(payload)
-        .select('*')
-        .single();
-
+      const { data, error } = await financeClient.rpc('zakat_intake_create_v1', { p_request: requestId, p_kind: 'uang', p_data: input });
       if (error) throw error;
-
-      try {
-        const accountId = await resolveUangAccountId(input.akun, input.account_id);
-        await createPemasukanUangLedgerEntry({
-          pemasukanUangId: data.id,
-          accountId,
-          amountRp: input.jumlah_uang_rp,
-          tanggal: input.tanggal,
-          catatan: input.catatan || null,
-          createdBy: userId,
-        });
-      } catch (ledgerSyncError) {
-        await supabase.from('pemasukan_uang').delete().eq('id', data.id);
-        throw ledgerSyncError;
-      }
-
-      // Create hak amil snapshot for this transaction
-      const hakAmilKategori = mapKategoriToHakAmil(input.kategori);
-      if (hakAmilKategori && data?.id) {
-        try {
-          const basisMode = await fetchBasisModeForTahun(input.tahun_zakat_id);
-          await createHakAmilSnapshot({
-            tahunZakatId: input.tahun_zakat_id,
-            kategori: hakAmilKategori,
-            tanggal: input.tanggal,
-            grossAmount: input.jumlah_uang_rp,
-            reconciliationAmount: 0,
-            basisMode,
-            sourceType: 'pemasukan_uang',
-            sourceId: data.id,
-            catatan: input.catatan,
-            createdBy: userId,
-          });
-        } catch (snapshotError) {
-          console.error('Failed to create hak amil snapshot:', snapshotError);
-          // Don't fail the entire transaction if snapshot fails
-        }
-      }
-
       return data as PemasukanUang;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pemasukan-uang'] });
+      queryClient.invalidateQueries({ queryKey: ['stok-check'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-pemasukan-history'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-list'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
       queryClient.invalidateQueries({ queryKey: ['monthly-pemasukan'] });
       queryClient.invalidateQueries({ queryKey: ['hak-amil-monthly-summary'] });
@@ -360,6 +331,9 @@ export function useUpdatePemasukanUang() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pemasukan-uang'] });
+      queryClient.invalidateQueries({ queryKey: ['stok-check'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-pemasukan-history'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-list'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
       queryClient.invalidateQueries({ queryKey: ['monthly-pemasukan'] });
       queryClient.invalidateQueries({ queryKey: ['hak-amil-monthly-summary'] });
@@ -395,6 +369,9 @@ export function useDeletePemasukanUang() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pemasukan-uang'] });
+      queryClient.invalidateQueries({ queryKey: ['stok-check'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-pemasukan-history'] });
+      queryClient.invalidateQueries({ queryKey: ['muzakki-list'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
       queryClient.invalidateQueries({ queryKey: ['monthly-pemasukan'] });
       queryClient.invalidateQueries({ queryKey: ['hak-amil-monthly-summary'] });

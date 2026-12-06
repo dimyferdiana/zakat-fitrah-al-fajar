@@ -1,3 +1,4 @@
+import { useRegisterSettingsDraft } from '@/components/settings/SettingsDraftContext';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -30,11 +31,12 @@ Tanda tangan pengurus: ____________________
 Tanda tangan nasabah: _____________________
 Tanda tangan penjamin atau saksi bila diperlukan: ____________________`;
 
-export function LoanContractTemplate({ isAdmin, draft, selected, onSelect }: { isAdmin: boolean; draft: DraftData | null; selected: string; onSelect: (id: string) => void }) {
+export function LoanContractTemplate({ isAdmin, draft, selected, onSelect, externalActions = false }: { isAdmin: boolean; draft: DraftData | null; selected: string; onSelect: (id: string) => void; externalActions?: boolean }) {
   const cache = useQueryClient();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState(starter);
   const [formError, setFormError] = useState('');
+  const [baseline, setBaseline] = useState({ title: '', body: starter });
   const templates = useQuery({ queryKey: ['loan-contract-templates'], queryFn: async () => {
     const { data, error } = await client.from('loan_contract_templates').select('id,version,title,body').order('version', { ascending: false });
     if (error) throw error;
@@ -44,8 +46,9 @@ export function LoanContractTemplate({ isAdmin, draft, selected, onSelect }: { i
     if (!title.trim() || !body.trim()) throw new Error('Judul dan teks template wajib diisi.');
     const { error } = await client.rpc('loan_create_contract_template', { p_title: title.trim(), p_body: body });
     if (error) throw error;
-  }, onSuccess: () => { setTitle(''); setBody(''); setFormError(''); void cache.invalidateQueries({ queryKey: ['loan-contract-templates'] }); toast.success('Versi template tersimpan.'); },
+  }, onSuccess: () => { setTitle(''); setBody(''); setBaseline({ title: '', body: '' }); setFormError(''); void cache.invalidateQueries({ queryKey: ['loan-contract-templates'] }); toast.success('Versi template tersimpan.'); },
   onError: error => {const text=error instanceof Error ? error.message : 'Template tidak dapat disimpan.';setFormError(text);toast.error(text);document.getElementById(!title.trim()?'loan-template-title':'loan-template-body')?.focus();} });
+  useRegisterSettingsDraft('pinjaman-contract', externalActions && isAdmin, title !== baseline.title || body !== baseline.body, save.isPending, async () => { await save.mutateAsync(); }, () => { setTitle(baseline.title); setBody(baseline.body); setFormError(''); });
   const template = templates.data?.find(item => item.id === selected);
   async function preview() {
     if (!template || !draft || !draft.disbursementDate) { toast.error('Pilih template, draf pinjaman, dan tanggal pencairan.'); return; }
@@ -69,7 +72,7 @@ export function LoanContractTemplate({ isAdmin, draft, selected, onSelect }: { i
   return <div className="space-y-3 rounded border p-4 text-sm"><h2 className="font-semibold">Template dan draf kontrak</h2>
     <p>Pengurus menentukan isi dan pihak penandatangan. Setiap penyimpanan membuat versi baru; draf PDF bukan kontrak bertanda tangan.</p>
     <p className="text-muted-foreground">Placeholder: {'{{nama}}, {{nomor_pinjaman}}, {{tujuan}}, {{pokok}}, {{tanggal_pencairan}}, {{jumlah_angsuran}}, {{jadwal}}, {{penjamin}}, {{hubungan_penjamin}}, {{kontak_penjamin}}'}.</p>
-    {isAdmin && <div className="space-y-2"><label className="block">Judul template<Input id="loan-template-title" aria-describedby={formError?'loan-template-error':undefined} placeholder="Judul template" value={title} onChange={event => setTitle(event.target.value)} /></label><label className="block">Teks template<Textarea id="loan-template-body" aria-describedby={formError?'loan-template-error':undefined} placeholder="Isi kontrak yang disiapkan pengurus" rows={5} value={body} onChange={event => setBody(event.target.value)} /></label>{formError && <p id="loan-template-error" role="alert" className="text-destructive">{formError}</p>}<Button variant="outline" disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending?'Menyimpan...':'Simpan versi baru'}</Button></div>}
+    {isAdmin && <div className="space-y-2"><label className="block">Judul template<Input id="loan-template-title" aria-describedby={formError?'loan-template-error':undefined} placeholder="Judul template" value={title} onChange={event => setTitle(event.target.value)} /></label><label className="block">Teks template<Textarea id="loan-template-body" aria-describedby={formError?'loan-template-error':undefined} placeholder="Isi kontrak yang disiapkan pengurus" rows={5} value={body} onChange={event => setBody(event.target.value)} /></label>{formError && <p id="loan-template-error" role="alert" className="text-destructive">{formError}</p>}{!externalActions && <Button variant="outline" disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending?'Menyimpan...':'Simpan versi baru'}</Button>}</div>}
     {templates.error && <p role="alert" className="text-destructive">Template tidak dapat dimuat.</p>}
     <div className="space-y-1"><span>Versi template</span><Select value={selected} onValueChange={onSelect}><SelectTrigger aria-label="Versi template"><SelectValue placeholder="Pilih template" /></SelectTrigger><SelectContent>{templates.data?.map(item => <SelectItem key={item.id} value={item.id}>Versi {item.version} · {item.title}</SelectItem>)}</SelectContent></Select></div>
     {template && <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-muted p-3 font-sans">{template.body}</pre>}

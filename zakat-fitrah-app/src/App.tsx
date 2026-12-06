@@ -22,13 +22,19 @@ import { ResetPassword } from '@/pages/ResetPassword';
 const Dashboard = lazy(() => import('@/pages/Dashboard').then(m => ({ default: m.Dashboard })));
 const Muzakki = lazy(() => import('@/pages/Muzakki').then(m => ({ default: m.Muzakki })));
 const PemasukanUang = lazy(() => import('@/pages/PemasukanUang').then(m => ({ default: m.PemasukanUang })));
+const PenerimaanUangDetail = lazy(() => import('@/pages/PenerimaanUangDetail'));
+const PenerimaanBerasDetail = lazy(() => import('@/pages/PenerimaanBerasDetail'));
 const PemasukanBeras = lazy(() => import('@/pages/PemasukanBeras').then(m => ({ default: m.PemasukanBeras })));
 const Mustahik = lazy(() => import('@/pages/Mustahik'));
+const DistribusiDetail = lazy(() => import('@/pages/DistribusiDetail'));
+const DistribusiNew = lazy(() => import('@/pages/DistribusiNew'));
 const Distribusi = lazy(() => import('@/pages/Distribusi'));
 const Laporan = lazy(() => import('@/pages/Laporan'));
-const Settings = lazy(() => import('@/pages/Settings'));
+const GlobalSettings = lazy(() => import('@/pages/GlobalSettings'));
 const DashboardSettings = lazy(() => import('@/pages/DashboardSettings').then(m => ({ default: m.DashboardSettings })));
 const SedekahReceipt = lazy(() => import('@/pages/SedekahReceipt'));
+const SedekahReceiptNew = lazy(() => import('@/pages/SedekahReceiptNew'));
+const SedekahReceiptDetail = lazy(() => import('@/pages/SedekahReceiptDetail'));
 const SuratPengantar = lazy(() => import('@/pages/SuratPengantar'));
 const AccountsManagement = lazy(() => import('@/pages/AccountsManagement'));
 const Qurban = lazy(() => import('@/pages/Qurban'));
@@ -37,13 +43,14 @@ const QurbanEvents = lazy(() => import('@/pages/QurbanEvents').then(m => ({ defa
 const QurbanPeserta = lazy(() => import('@/pages/QurbanPeserta').then(m => ({ default: m.QurbanPeserta })));
 const QurbanDistribusi = lazy(() => import('@/pages/QurbanDistribusi').then(m => ({ default: m.QurbanDistribusi })));
 const QurbanScan = lazy(() => import('@/pages/QurbanScan').then(m => ({ default: m.QurbanScan })));
-const DataMasterWarga = lazy(() => import('@/pages/DataMasterWarga').then(m => ({ default: m.DataMasterWarga })));
+const DataMasterContacts = lazy(() => import('@/pages/DataMasterContacts').then(m => ({ default: m.DataMasterContacts })));
 const DataMasterMustahik = lazy(() => import('@/pages/DataMasterMustahik').then(m => ({ default: m.DataMasterMustahik })));
 const DataMasterPengguna = lazy(() => import('@/pages/DataMasterPengguna').then(m => ({ default: m.DataMasterPengguna })));
 const DataMasterUPZSettings = lazy(() => import('@/pages/DataMasterUPZSettings').then(m => ({ default: m.DataMasterUPZSettings })));
 const LoanCustomerPortal = lazy(() => import('@/pages/LoanCustomerPortal').then(m => ({ default: m.LoanCustomerPortal })));
 const LoanManagement = lazy(() => import('@/pages/LoanManagement').then(m => ({ default: m.LoanManagement })));
 const LoanViewerSummary = lazy(() => import('@/pages/LoanViewerSummary').then(m => ({ default: m.LoanViewerSummary })));
+const MainMenu = lazy(() => import('@/pages/MainMenu').then(m => ({ default: m.MainMenu })));
 
 function CustomerPortalRoute() {
   const { customer, loading } = useAuth();
@@ -64,6 +71,11 @@ function LegacyLoanRedirect() {
     '#loan-detail': '/pinjaman/daftar',
   };
   return <Navigate to={destinations[hash] ?? '/pinjaman/dashboard'} replace />;
+}
+
+function LegacyWargaRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={`/data-master/kontak${search}${hash}`} replace />;
 }
 
 function LoanWorkRoute() {
@@ -97,7 +109,7 @@ function AppRoutes() {
                 }
               />
               <Route
-                path="/muzakki"
+                path="/muzakki/:id?"
                 element={
                   <ProtectedRoute allowedRoles={['admin', 'petugas']}>
                     <AppLayout>
@@ -116,6 +128,8 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
+                <Route path="/penerimaan-uang/:id" element={<ProtectedRoute allowedRoles={['admin', 'petugas']}><AppLayout><PenerimaanUangDetail /></AppLayout></ProtectedRoute>} />
+                <Route path="/penerimaan-beras/:id" element={<ProtectedRoute allowedRoles={['admin', 'petugas']}><AppLayout><PenerimaanBerasDetail /></AppLayout></ProtectedRoute>} />
               <Route
                 path="/penerimaan-beras"
                 element={
@@ -143,7 +157,7 @@ function AppRoutes() {
                 }
               />
               <Route
-                path="/mustahik"
+                path="/mustahik/:id?"
                 element={
                   <ProtectedRoute allowedRoles={['admin', 'petugas']}>
                     <AppLayout>
@@ -162,8 +176,11 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
+              <Route path="/distribusi/baru" element={<ProtectedRoute allowedRoles={['admin', 'petugas']}><AppLayout><DistribusiNew /></AppLayout></ProtectedRoute>} />
+              <Route path="/distribusi/:id" element={<ProtectedRoute allowedRoles={['admin', 'petugas']}><AppLayout><DistribusiDetail /></AppLayout></ProtectedRoute>} />
+              <Route path="/laporan" element={<Navigate to="/laporan/pemasukan" replace />} />
               <Route
-                path="/laporan"
+                path="/laporan/:jenis"
                 element={
                   <ProtectedRoute>
                     <AppLayout>
@@ -175,10 +192,8 @@ function AppRoutes() {
               <Route
                 path="/settings"
                 element={
-                  <ProtectedRoute allowedRoles={['admin']}>
-                    <AppLayout>
-                      <Settings />
-                    </AppLayout>
+                  <ProtectedRoute allowedRoles={['admin', 'petugas']}>
+                    <GlobalSettings />
                   </ProtectedRoute>
                 }
               />
@@ -202,6 +217,8 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
+              <Route path="/sedekah-receipt/:id" element={<ProtectedRoute allowedRoles={['admin', 'petugas']}><AppLayout><SedekahReceiptDetail /></AppLayout></ProtectedRoute>} />
+              <Route path="/sedekah-receipt/baru" element={<ProtectedRoute allowedRoles={['admin', 'petugas']}><AppLayout><SedekahReceiptNew /></AppLayout></ProtectedRoute>} />
               <Route
                 path="/surat-pengantar"
                 element={
@@ -283,15 +300,16 @@ function AppRoutes() {
                 }
               />
               <Route
-                path="/data-master/warga"
+                path="/data-master/kontak"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['admin', 'petugas']}>
                     <AppLayout>
-                      <DataMasterWarga />
+                      <DataMasterContacts />
                     </AppLayout>
                   </ProtectedRoute>
                 }
               />
+              <Route path="/data-master/warga" element={<ProtectedRoute allowedRoles={['admin', 'petugas']}><LegacyWargaRedirect /></ProtectedRoute>} />
               <Route
                 path="/data-master/mustahik"
                 element={
@@ -322,8 +340,8 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              <Route path="/data-master" element={<Navigate to="/data-master/warga" replace />} />
-              <Route path="/" element={<Navigate to="/dashboard" replace />} />
+              <Route path="/data-master" element={<Navigate to="/data-master/kontak" replace />} />
+              <Route path="/" element={<ProtectedRoute><MainMenu /></ProtectedRoute>} />
             </Routes>
           </Suspense>
   );

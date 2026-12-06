@@ -1,3 +1,8 @@
+import { ReportToolbar, ReportExport } from '@/components/laporan/ReportToolbar';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Filter } from 'lucide-react';
+import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
@@ -9,18 +14,23 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
-import { Download, FileText, Users } from 'lucide-react';
+import { Users } from 'lucide-react';
 import { useMustahikList, useKategoriMustahik } from '@/hooks/useMustahik';
 import { exportMustahikPDF, exportMustahikExcel } from '@/utils/export';
 
-interface LaporanMustahikProps {
-  tahunZakatId: string;
-}
+type StatusFilter = 'aktif' | 'non-aktif';
 
-export function LaporanMustahik(_props: LaporanMustahikProps) {
-  void _props;
-  const { data: mustahikData, isLoading } = useMustahikList({
+export function LaporanMustahik() {
+  const [pages, setPages] = useState<Record<string, number>>({});
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [statuses, setStatuses] = useState<StatusFilter[]>([]);
+  const [draftCategories, setDraftCategories] = useState<string[]>([]);
+  const [draftStatuses, setDraftStatuses] = useState<StatusFilter[]>([]);
+  const { data: mustahikData, isLoading, isError, refetch } = useMustahikList({
     page: 1,
+    kategori_ids: categories,
+    statuses,
     limit: 1000, // Get all for report
   });
 
@@ -30,7 +40,7 @@ export function LaporanMustahik(_props: LaporanMustahikProps) {
   const mustahikList = mustahikData?.data || [];
 
   // Group by kategori
-  const groupedByKategori = kategoriList.map((kategori) => {
+  const groupedByKategori = kategoriList.filter((kategori) => categories.length === 0 || categories.includes(kategori.id)).map((kategori) => {
     const mustahikKategori = mustahikList.filter(
       (m) => m.kategori_id === kategori.id
     );
@@ -78,6 +88,26 @@ export function LaporanMustahik(_props: LaporanMustahikProps) {
 
   return (
     <div className="space-y-6">
+      <ReportToolbar>
+        <Popover open={filterOpen} onOpenChange={(open) => { setFilterOpen(open); if (open) { setDraftCategories(categories); setDraftStatuses(statuses); } }}>
+          <PopoverTrigger asChild><Button variant="outline" className="h-9 w-full justify-between font-normal" aria-label="Filter mustahik"><span>Filter mustahik{categories.length + statuses.length > 0 ? ` (${categories.length + statuses.length})` : ''}</span><Filter className="h-4 w-4" /></Button></PopoverTrigger>
+          <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] space-y-4">
+            <p className="font-medium">Filter mustahik</p>
+            <div className="space-y-2"><p className="text-sm font-medium">Kategori</p>
+              {kategoriList.map((kategori) => <label key={kategori.id} className="flex items-center gap-2 text-sm"><Checkbox checked={draftCategories.includes(kategori.id)} onCheckedChange={(checked) => setDraftCategories((previous) => checked ? [...previous, kategori.id] : previous.filter((id) => id !== kategori.id))} />{kategori.nama}</label>)}
+            </div>
+            <div className="space-y-2"><p className="text-sm font-medium">Status</p>
+              {([['aktif', 'Aktif'], ['non-aktif', 'Nonaktif']] as const).map(([value, label]) => <label key={value} className="flex items-center gap-2 text-sm"><Checkbox checked={draftStatuses.includes(value)} onCheckedChange={(checked) => setDraftStatuses((previous) => checked ? [...previous, value] : previous.filter((item) => item !== value))} />{label}</label>)}
+            </div>
+            <p className="text-xs text-muted-foreground">Laporan menampilkan data Mustahik saat ini, tanpa batasan tahun.</p>
+            <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setFilterOpen(false)}>Batal</Button><Button onClick={() => { setCategories(draftCategories); setStatuses(draftStatuses); setPages({}); setFilterOpen(false); }}>Terapkan</Button></div>
+          </PopoverContent>
+        </Popover>
+      </ReportToolbar>
+      <ReportExport info="Laporan menampilkan data Mustahik saat ini sesuai filter kategori dan status, tanpa batasan tahun. Hasil dan ekspor memuat hingga 1.000 data." onPDF={handleExportPDF} onExcel={handleExportExcel} disabled={isLoading || isError} />
+
+      {isError && <p role="alert" className="text-sm text-destructive">Data Mustahik belum dapat dimuat. <Button variant="link" onClick={() => void refetch()}>Coba lagi</Button></p>}
+      {(mustahikData?.totalCount ?? 0) > mustahikList.length && <p role="status" className="text-sm text-muted-foreground">Laporan dan ekspor menampilkan {mustahikList.length} dari {mustahikData?.totalCount} data. Persempit filter untuk melihat hasil lainnya.</p>}
       {/* Summary Cards */}
       <div className="grid gap-4 md:grid-cols-4">
         <Card>
@@ -125,37 +155,25 @@ export function LaporanMustahik(_props: LaporanMustahikProps) {
         </Card>
       </div>
 
-      {/* Export Buttons */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Export Laporan</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="flex gap-2">
-            <Button onClick={handleExportPDF} variant="outline">
-              <FileText className="mr-2 h-4 w-4" />
-              Export PDF
-            </Button>
-            <Button onClick={handleExportExcel} variant="outline">
-              <Download className="mr-2 h-4 w-4" />
-              Export Excel
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
       {/* Grouped by Kategori */}
       {isLoading ? (
         <Card>
           <CardContent className="text-center py-8">Loading...</CardContent>
         </Card>
+      ) : groupedByKategori.length === 0 ? (
+        <div className="rounded-md border">
+          <Table>
+            <TableHeader><TableRow><TableHead>Nama</TableHead><TableHead>Alamat</TableHead><TableHead className="text-center">Anggota</TableHead><TableHead>No. Telp</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
+            <TableBody><TableRow><TableCell colSpan={5} className="h-24 text-center text-muted-foreground">Belum ada data mustahik.</TableCell></TableRow></TableBody>
+          </Table>
+        </div>
       ) : (
         groupedByKategori.map((group, index) => (
-          <Card key={index}>
-            <CardHeader>
+          <section key={index} className="space-y-4">
+            <div>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle>{group.kategori}</CardTitle>
+                  <h3 className="text-lg font-semibold">{group.kategori}</h3>
                   <p className="text-sm text-muted-foreground mt-1">{group.deskripsi}</p>
                 </div>
                 <div className="text-right">
@@ -165,14 +183,9 @@ export function LaporanMustahik(_props: LaporanMustahikProps) {
                   </p>
                 </div>
               </div>
-            </CardHeader>
-            <CardContent>
-              {group.mustahikList.length === 0 ? (
-                <p className="text-center py-4 text-muted-foreground">
-                  Tidak ada mustahik dalam kategori ini
-                </p>
-              ) : (
-                <Table>
+            </div>
+            <div>
+                <div className="rounded-md border"><Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Nama</TableHead>
@@ -183,7 +196,8 @@ export function LaporanMustahik(_props: LaporanMustahikProps) {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {group.mustahikList.map((mustahik) => (
+                    {group.mustahikList.length === 0 && <TableRow><TableCell colSpan={5} className="h-24 text-center text-muted-foreground">Tidak ada mustahik dalam kategori ini</TableCell></TableRow>}
+                    {group.mustahikList.slice(((pages[group.kategori] || 1) - 1) * 20, (pages[group.kategori] || 1) * 20).map((mustahik) => (
                       <TableRow key={mustahik.id}>
                         <TableCell className="font-medium">{mustahik.nama}</TableCell>
                         <TableCell>{mustahik.alamat}</TableCell>
@@ -199,16 +213,23 @@ export function LaporanMustahik(_props: LaporanMustahikProps) {
                       </TableRow>
                     ))}
                   </TableBody>
-                </Table>
-              )}
+                </Table></div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+                <span>{group.totalCount} mustahik</span>
+                <div className="flex items-center gap-2">
+                  <Button variant="outline" size="sm" disabled={(pages[group.kategori] || 1) <= 1} onClick={() => setPages(prev => ({ ...prev, [group.kategori]: (prev[group.kategori] || 1) - 1 }))}>Sebelumnya</Button>
+                  <span>Halaman {pages[group.kategori] || 1} dari {Math.max(1, Math.ceil(group.totalCount / 20))}</span>
+                  <Button variant="outline" size="sm" disabled={(pages[group.kategori] || 1) >= Math.ceil(group.totalCount / 20)} onClick={() => setPages(prev => ({ ...prev, [group.kategori]: (prev[group.kategori] || 1) + 1 }))}>Selanjutnya</Button>
+                </div>
+              </div>
               <div className="mt-4 pt-4 border-t">
                 <div className="flex justify-between text-sm font-medium">
                   <span>Subtotal {group.kategori}:</span>
                   <span>{group.totalCount} mustahik ({group.totalAnggota} jiwa)</span>
                 </div>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </section>
         ))
       )}
     </div>

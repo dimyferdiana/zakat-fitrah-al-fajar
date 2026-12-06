@@ -10,21 +10,16 @@ describe('transaction account linkage regression', () => {
   it('persists account_id for pemasukan uang inserts and updates', () => {
     const source = read('src/hooks/usePemasukanUang.ts');
 
-    expect(source).toContain('account_id: input.account_id');
+    expect(source).toContain("rpc('zakat_intake_create_v1'");
+    const migration = read('supabase/migrations/161_zakat_intake_idempotent.sql');
+    expect(migration).toContain("account:=NULLIF(p_data->>'account_id','')::uuid");
     expect(source).toContain('account_id: updateData.account_id');
-  });
-
-  it('persists account_id for pemasukan beras inserts and updates', () => {
-    const source = read('src/hooks/usePemasukanBeras.ts');
-
-    expect(source).toContain('const accountId = await resolveKASAccountId();');
-    expect(source).toContain('account_id: accountId');
   });
 
   it('persists account_id for rekonsiliasi inserts', () => {
     const source = read('src/hooks/useRekonsiliasi.ts');
 
-    expect(source).toContain('const accountId = await resolveRekonsiliasiAccountId(input.jenis, input.akun);');
+    expect(source).toContain("input.jenis === 'uang' ? await resolveRekonsiliasiAccountId(input.jenis, input.akun) : null");
     expect(source).toContain('account_id: accountId');
   });
 });

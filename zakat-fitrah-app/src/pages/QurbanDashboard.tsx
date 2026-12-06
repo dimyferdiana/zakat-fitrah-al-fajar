@@ -13,12 +13,14 @@ import { useQurbanEventList } from '@/hooks/useQurbanEvents'
 import { QurbanStatCards } from '@/components/qurban/dashboard/QurbanStatCards'
 import { QurbanPaymentChart } from '@/components/qurban/dashboard/QurbanPaymentChart'
 import { QurbanEventCard } from '@/components/qurban/dashboard/QurbanEventCard'
+import { QurbanDistributionSummary } from '@/components/qurban/dashboard/QurbanDistributionSummary'
+import { Button } from '@/components/ui/button'
 
 export function QurbanDashboard() {
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
 
   const { data: events = [] } = useQurbanEventList()
-  const { data: stats, isLoading } = useQurbanDashboardStats(selectedEventId)
+  const { data: stats, isLoading, isError, refetch } = useQurbanDashboardStats(selectedEventId)
 
   const displayedPerEvent = selectedEventId
     ? (stats?.perEvent ?? []).filter((e) => e.event.id === selectedEventId)
@@ -51,12 +53,14 @@ export function QurbanDashboard() {
 
       {/* Loading state */}
       {isLoading && <LoadingSpinner text="Memuat data dashboard..." />}
+      {isError && <p role="alert">Dashboard Qurban belum dapat dimuat. <Button variant="link" onClick={() => void refetch()}>Coba lagi</Button></p>}
 
       {/* Dashboard content */}
       {!isLoading && stats && (
         <div className="space-y-6">
           {/* Stat cards */}
           <QurbanStatCards stats={stats} />
+          <QurbanDistributionSummary eventId={selectedEventId} />
 
           {/* Payment chart */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -6,6 +6,7 @@ import { format } from 'date-fns'
 import { id } from 'date-fns/locale'
 import { Html5Qrcode } from 'html5-qrcode'
 import { toast } from 'sonner'
+import { useAuth } from '@/lib/auth'
 import { ArrowLeft, Camera, CameraOff, Search, CheckCircle2, XCircle, AlertTriangle, Clock, ScanLine } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -33,6 +34,7 @@ import {
   useCouponByToken,
   useRedeemCouponByToken,
   useQurbanCouponsByEvent,
+  redeemErrorMessage,
 } from '@/hooks/useQurbanCoupons'
 import type { QurbanCouponWithRecipient } from '@/types/qurban'
 
@@ -52,6 +54,9 @@ function validateCoupon(
 ): ScanResult {
   if (!coupon) {
     return { type: 'error', errorCode: 'NOT_FOUND', message: 'Kupon tidak valid atau tidak ditemukan' }
+  }
+  if (!coupon.document_identity?.verified) {
+    return { type: 'error', coupon, errorCode: 'IDENTITY_REVIEW_REQUIRED', message: 'Identitas penerima belum ditinjau. Tinjau pemetaan kupon terlebih dahulu.' }
   }
   if (coupon.status === 'redeemed') {
     const redeemedAt = coupon.redeemed_at
@@ -78,6 +83,9 @@ function validateCoupon(
       message: `Kupon bukan untuk event ini. Kupon ini untuk event: ${coupon.qurban_event?.nama ?? coupon.event_id}`,
     }
   }
+  if (coupon.qurban_share_id) {
+    return { type: 'error', coupon, errorCode: 'SHARE_COUPON_REVIEW_REQUIRED', message: 'Kupon share lama perlu ditinjau sebelum digunakan untuk distribusi.' }
+  }
   return { type: 'valid', coupon }
 }
 
@@ -96,10 +104,7 @@ function CouponResultCard({
   showConfirm: boolean
 }) {
   const { coupon } = result
-  const recipientName =
-    coupon?.recipient_type === 'muzakki'
-      ? (coupon.muzakki?.nama_kk ?? '-')
-      : (coupon?.mustahik?.nama ?? '-')
+  const recipientName = coupon?.document_identity?.identity_name ?? 'Identitas belum ditinjau'
 
   const animalInfo = coupon?.qurban_share
     ? `${coupon.qurban_share.qurban_animal?.jenis === 'sapi' ? 'Sapi' : 'Kambing'} #${coupon.qurban_share.qurban_animal?.nomor} · Slot ke-${coupon.qurban_share.urutan}`
@@ -236,6 +241,8 @@ function SuccessCard({ couponNumber, onReset }: { couponNumber: string; onReset:
 export function QurbanScan() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
+  const { hasRole } = useAuth()
+  const canRedeem = hasRole(['admin', 'petugas'])
 
   const initialEventId = searchParams.get('eventId')
   const [selectedEventId, setSelectedEventId] = useState<string | null>(initialEventId)
@@ -351,8 +358,7 @@ export function QurbanScan() {
       setScanResult(null)
       setScannedToken(null)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Terjadi kesalahan'
-      toast.error(`Gagal menebus kupon: ${msg}`)
+      toast.error(redeemErrorMessage(err))
     } finally {
       setIsConfirming(false)
     }
@@ -368,8 +374,7 @@ export function QurbanScan() {
       setRedeemConfirmOpen(false)
       setManualSearch('')
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Terjadi kesalahan'
-      toast.error(`Gagal menebus kupon: ${msg}`)
+      toast.error(redeemErrorMessage(err))
     } finally {
       setIsConfirming(false)
     }
@@ -393,6 +398,7 @@ export function QurbanScan() {
     const search = manualSearchDebounced.toLowerCase()
     return (
       c.coupon_number?.toLowerCase().includes(search) ||
+      c.document_identity?.identity_name?.toLowerCase().includes(search) ||
       c.mustahik?.nama?.toLowerCase().includes(search) ||
       c.muzakki?.nama_kk?.toLowerCase().includes(search)
     )
@@ -522,7 +528,7 @@ export function QurbanScan() {
             )}
 
             {/* Result / Success area */}
-            {successCouponNumber && (
+            {successCouponNumber && scanState !== 'manual' && (
               <SuccessCard couponNumber={successCouponNumber} onReset={handleReset} />
             )}
 
@@ -541,7 +547,7 @@ export function QurbanScan() {
                 onConfirm={scanResult.type === 'valid' ? handleConfirmRedeem : undefined}
                 onReset={handleReset}
                 isConfirming={isConfirming}
-                showConfirm={scanResult.type === 'valid'}
+                showConfirm={scanResult.type === 'valid' && canRedeem}
               />
             )}
 
@@ -575,10 +581,7 @@ export function QurbanScan() {
                   </p>
                 )}
                 {filteredManualCoupons.map((coupon) => {
-                  const recipientName =
-                    coupon.recipient_type === 'muzakki'
-                      ? (coupon.muzakki?.nama_kk ?? '-')
-                      : (coupon.mustahik?.nama ?? '-')
+                  const recipientName = coupon.document_identity?.identity_name ?? 'Identitas belum ditinjau'
 
                   const validation = validateCoupon(coupon, selectedEventId)
                   const isValid = validation.type === 'valid'
@@ -609,7 +612,7 @@ export function QurbanScan() {
                         {!isValid && (
                           <p className="text-xs text-red-600">{validation.message}</p>
                         )}
-                        {isValid && (
+                        {isValid && canRedeem && (
                           <Button
                             size="sm"
                             className="w-full bg-green-600 hover:bg-green-700"
@@ -645,9 +648,7 @@ export function QurbanScan() {
               Apakah Anda yakin ingin menebus kupon{' '}
               <strong>{pendingManualCoupon?.coupon_number}</strong> atas nama{' '}
               <strong>
-                {pendingManualCoupon?.recipient_type === 'muzakki'
-                  ? pendingManualCoupon?.muzakki?.nama_kk
-                  : pendingManualCoupon?.mustahik?.nama}
+                {pendingManualCoupon?.document_identity?.identity_name ?? 'Identitas belum ditinjau'}
               </strong>
               ? Tindakan ini tidak dapat dibatalkan.
             </AlertDialogDescription>
@@ -655,7 +656,7 @@ export function QurbanScan() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isConfirming}>Batal</AlertDialogCancel>
             <AlertDialogAction
-              onClick={handleManualConfirmRedeem}
+              onClick={event => { event.preventDefault(); void handleManualConfirmRedeem() }}
               disabled={isConfirming}
               className="bg-green-600 hover:bg-green-700"
             >

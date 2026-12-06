@@ -26,6 +26,9 @@ import { useCreateQurbanEvent, useUpdateQurbanEvent } from '@/hooks/useQurbanEve
 const eventSchema = z.object({
   nama: z.string().min(1, 'Nama event wajib diisi'),
   tanggal: z.string().min(1, 'Tanggal wajib diisi'),
+  kupon_sapi_per_bagian: z.number().int().min(1, 'Minimal 1 kupon').max(1000, 'Maksimal 1000 kupon'),
+  kupon_kambing: z.number().int().min(1, 'Minimal 1 kupon').max(1000, 'Maksimal 1000 kupon'),
+  kupon_mustahik: z.number().int().min(1, 'Minimal 1 kupon').max(1000, 'Maksimal 1000 kupon'),
   catatan: z.string().optional(),
 })
 
@@ -46,6 +49,9 @@ export function QurbanEventDialog({ open, onOpenChange, initialData }: QurbanEve
     defaultValues: {
       nama: '',
       tanggal: '',
+      kupon_sapi_per_bagian: 5,
+      kupon_kambing: 3,
+      kupon_mustahik: 1,
       catatan: '',
     },
   })
@@ -57,12 +63,18 @@ export function QurbanEventDialog({ open, onOpenChange, initialData }: QurbanEve
         form.reset({
           nama: initialData.nama,
           tanggal: initialData.tanggal,
+          kupon_sapi_per_bagian: initialData.kupon_sapi_per_bagian,
+          kupon_kambing: initialData.kupon_kambing,
+          kupon_mustahik: initialData.kupon_mustahik,
           catatan: initialData.catatan ?? '',
         })
       } else {
         form.reset({
           nama: '',
           tanggal: '',
+          kupon_sapi_per_bagian: 5,
+          kupon_kambing: 3,
+          kupon_mustahik: 1,
           catatan: '',
         })
       }
@@ -75,6 +87,9 @@ export function QurbanEventDialog({ open, onOpenChange, initialData }: QurbanEve
     const payload = {
       nama: values.nama,
       tanggal: values.tanggal,
+      kupon_sapi_per_bagian: values.kupon_sapi_per_bagian,
+      kupon_kambing: values.kupon_kambing,
+      kupon_mustahik: values.kupon_mustahik,
       catatan: values.catatan || undefined,
     }
 
@@ -89,7 +104,7 @@ export function QurbanEventDialog({ open, onOpenChange, initialData }: QurbanEve
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-h-[90vh] max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {initialData ? 'Edit' : 'Buat'} Event Qurban
@@ -130,6 +145,17 @@ export function QurbanEventDialog({ open, onOpenChange, initialData }: QurbanEve
                 </FormItem>
               )}
             />
+
+            <div className="space-y-2 rounded-md border p-3">
+              <p className="font-medium">Jumlah kupon untuk penerima</p>
+              <p className="text-sm text-muted-foreground">Tentukan jumlah awal kupon untuk event ini. Pengurban mendapat kupon berdasarkan bagian yang sudah lunas. Jumlah kupon setiap orang dapat disesuaikan.</p>
+              <p className="text-sm text-muted-foreground">Contoh: jika diisi 5 kupon per bagian sapi, pengurban dengan 2 bagian lunas mendapat 10 kupon. Perubahan pengaturan berlaku untuk penetapan hak berikutnya dan tidak mengubah hak atau kupon yang sudah tercatat.</p>
+              {([
+                ['kupon_sapi_per_bagian', 'Kupon pengurban per bagian sapi'],
+                ['kupon_kambing', 'Kupon pengurban per kambing'],
+                ['kupon_mustahik', 'Kupon per orang mustahik'],
+              ] as const).map(([name, label]) => <FormField key={name} control={form.control} name={name} render={({ field }) => <FormItem><FormLabel>{label}</FormLabel><FormControl><Input type="number" min="1" step="1" value={Number.isNaN(field.value) ? '' : field.value} onChange={event => field.onChange(event.target.value === '' ? NaN : Number(event.target.value))} onBlur={field.onBlur} name={field.name} ref={field.ref} /></FormControl><FormMessage /></FormItem>} />)}
+            </div>
 
             {/* Catatan */}
             <FormField

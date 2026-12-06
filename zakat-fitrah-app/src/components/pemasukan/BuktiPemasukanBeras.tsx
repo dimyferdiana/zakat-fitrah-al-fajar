@@ -18,6 +18,7 @@ import jsPDF from 'jspdf';
 interface PemasukanBeras {
   id: string;
   tahun_zakat_id: string;
+  identitas_snapshot?: { nama: string; alamat?: string | null; no_telp?: string | null } | null;
   muzakki_id: string | null;
   muzakki?: { id: string; nama_kk: string } | null;
   kategori: 'fidyah_beras' | 'infak_sedekah_beras' | 'zakat_fitrah_beras' | 'maal_beras';
@@ -34,7 +35,8 @@ interface BuktiPemasukanBerasProps {
   data: PemasukanBeras;
 }
 
-export function BuktiPemasukanBeras({ open, onOpenChange, data }: BuktiPemasukanBerasProps) {
+export function BuktiPemasukanBeras({ open, onOpenChange, data: sourceData }: BuktiPemasukanBerasProps) {
+  const data = { ...sourceData, muzakki: sourceData.identitas_snapshot ? { id: sourceData.muzakki_id ?? '', nama_kk: sourceData.identitas_snapshot.nama } : sourceData.muzakki };
   const contentRef = useRef<HTMLDivElement>(null);
 
   const formatNumber = (value: number) => {
@@ -221,6 +223,7 @@ export function BuktiPemasukanBeras({ open, onOpenChange, data }: BuktiPemasukan
     const filename = data.muzakki 
       ? `bukti-pemasukan-beras-${data.muzakki.nama_kk.replace(/\s+/g, '-')}.pdf`
       : `bukti-pemasukan-beras-${data.id.slice(0, 8)}.pdf`;
+    if (data.muzakki && !data.identitas_snapshot) { doc.setFontSize(6); doc.text('Identitas asli tidak tersedia; menggunakan profil terkini.', pageWidth / 2, pageHeight - 5, { align: 'center' }); }
     doc.save(filename);
   };
 
@@ -237,6 +240,7 @@ export function BuktiPemasukanBeras({ open, onOpenChange, data }: BuktiPemasukan
 
           {/* Print Content */}
           <div ref={contentRef} id="print-content" className="space-y-4 py-4">
+            {data.muzakki && !data.identitas_snapshot && <p className="text-xs">Identitas asli tidak tersedia; menggunakan profil terkini.</p>}
             {/* Header */}
             <div className="text-center space-y-2">
               <div className="flex justify-center mb-3">

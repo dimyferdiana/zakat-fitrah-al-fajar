@@ -23,8 +23,11 @@ interface DashboardRendererProps {
   config: DashboardConfig;
   widgets: DashboardWidget[];
   stats: DashboardStats;
+  balanceStats?: DashboardStats;
   monthlyData: MonthlyDataItem[];
   tahunZakatId?: string;
+  tahunMasehi?: number;
+  range?: { startDate: string; endDate: string; label: string };
 }
 
 type RenderBlock =
@@ -35,8 +38,11 @@ export function DashboardRenderer({
   config,
   widgets,
   stats,
+  balanceStats,
   monthlyData,
   tahunZakatId,
+  tahunMasehi,
+  range,
 }: DashboardRendererProps) {
   const sorted = [...widgets].sort((a, b) => a.sort_order - b.sort_order);
 
@@ -70,17 +76,17 @@ export function DashboardRenderer({
     }
     if (widget.widget_type === 'distribusi_progress') {
       return (
-        <DistribusiProgressWidget key={widget.id} widget={widget} stats={stats} />
+        <DistribusiProgressWidget key={widget.id} widget={widget} stats={balanceStats ?? stats} />
       );
     }
     if (widget.widget_type === 'hak_amil') {
       return (
-        <HakAmilWidget key={widget.id} tahunZakatId={tahunZakatId} />
+        <HakAmilWidget key={widget.id} tahunZakatId={tahunZakatId} range={range} />
       );
     }
     if (widget.widget_type === 'hak_amil_trend') {
       return (
-        <HakAmilTrendWidget key={widget.id} tahunZakatId={tahunZakatId} />
+        <HakAmilTrendWidget key={widget.id} tahunZakatId={tahunZakatId} year={tahunMasehi} range={range} />
       );
     }
     if (widget.widget_type === 'section_title') {

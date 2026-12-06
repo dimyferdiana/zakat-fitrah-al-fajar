@@ -29,6 +29,7 @@ test-results/
 playwright-report/
 tests/.recovery-cleanup-*.sql
 tests/.task3-*.sql
+.local-backups/
 
 # Generated export files
 *.xlsx

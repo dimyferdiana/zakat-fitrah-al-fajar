@@ -1,14 +1,9 @@
+import { CategoryBreakdown } from '@/components/laporan/CategoryBreakdown';
+import { ReportDataTable, ReportViewButtons, type ReportView } from '@/components/laporan/ReportViews';
+import { ReportToolbar, ReportExport } from '@/components/laporan/ReportToolbar';
 import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import {
   Select,
   SelectContent,
@@ -17,8 +12,9 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Download, FileSpreadsheet, Loader2 } from 'lucide-react';
+import { Filter } from 'lucide-react';
 import {
   useHakAmilMonthlySummary,
   useHakAmilYearlySummary,
@@ -31,13 +27,18 @@ import { supabase } from '@/lib/supabase';
 
 interface LaporanHakAmilProps {
   tahunZakatId: string;
+  tahunSelector: React.ReactNode;
+  tahunLabel: string;
+  onFilterOpen: () => void;
+  onApplyTahun: () => void;
 }
 
 /**
  * LaporanHakAmil displays filterable hak amil reports with export capabilities.
  * Supports monthly and yearly views with optional category filtering.
  */
-export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
+export function LaporanHakAmil({ tahunZakatId, tahunSelector, tahunLabel, onFilterOpen, onApplyTahun }: LaporanHakAmilProps) {
+  const [view, setView] = useState<ReportView>('summary');
   const [viewMode, setViewMode] = useState<'monthly' | 'yearly'>('monthly');
   const [selectedMonth, setSelectedMonth] = useState<string>(
     (new Date().getMonth() + 1).toString()
@@ -46,6 +47,11 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
     new Date().getFullYear().toString()
   );
   const [categoryFilter, setCategoryFilter] = useState<HakAmilKategori | 'all'>('all');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftMode, setDraftMode] = useState(viewMode);
+  const [draftMonth, setDraftMonth] = useState(selectedMonth);
+  const [draftYear, setDraftYear] = useState(selectedYear);
+  const [draftCategory, setDraftCategory] = useState(categoryFilter);
   const [exportingPDF, setExportingPDF] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
 
@@ -67,18 +73,19 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
   const { data: hakAmilConfig } = useHakAmilConfig(tahunZakatId);
 
   // Fetch data based on view mode
-  const { data: monthlySummary, isLoading: loadingMonthly } = useHakAmilMonthlySummary(
+  const { data: monthlySummary, isLoading: loadingMonthly, isError: monthlyError, refetch: retryMonthly } = useHakAmilMonthlySummary(
     tahunZakatId,
     viewMode === 'monthly' ? parseInt(selectedMonth) : undefined,
     viewMode === 'monthly' ? parseInt(selectedYear) : undefined
   );
 
-  const { data: yearlySummary, isLoading: loadingYearly } = useHakAmilYearlySummary(
+  const { data: yearlySummary, isLoading: loadingYearly, isError: yearlyError, refetch: retryYearly } = useHakAmilYearlySummary(
     viewMode === 'yearly' ? tahunZakatId : undefined
   );
 
   const summary = viewMode === 'monthly' ? monthlySummary : yearlySummary;
   const isLoading = viewMode === 'monthly' ? loadingMonthly : loadingYearly;
+  const isError = viewMode === 'monthly' ? monthlyError : yearlyError;
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('id-ID', {
@@ -119,8 +126,18 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
       ? summary?.categories || []
       : (summary?.categories || []).filter((cat) => cat.kategori === categoryFilter);
 
+  const exportSummary = summary && categoryFilter !== 'all' ? {
+    ...summary,
+    categories: filteredCategories,
+    grand_total_bruto: filteredCategories.filter(c => c.kategori !== 'beras').reduce((n, c) => n + c.total_bruto, 0),
+    grand_total_rekonsiliasi: filteredCategories.filter(c => c.kategori !== 'beras').reduce((n, c) => n + c.total_rekonsiliasi, 0),
+    grand_total_neto: filteredCategories.filter(c => c.kategori !== 'beras').reduce((n, c) => n + c.total_neto, 0),
+    grand_total_hak_amil: filteredCategories.filter(c => c.kategori !== 'beras').reduce((n, c) => n + c.nominal_hak_amil, 0),
+    beras_metrics: categoryFilter === 'beras' ? summary.beras_metrics : undefined,
+  } : summary;
+
   const handleExportPDF = async () => {
-    if (!summary || !tahunZakat || !hakAmilConfig) {
+    if (!exportSummary || !tahunZakat || !hakAmilConfig) {
       toast.error('Data belum siap untuk export');
       return;
     }
@@ -137,14 +154,14 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
       ];
       const periode = viewMode === 'monthly' 
         ? `${monthNames[parseInt(selectedMonth) - 1]} ${selectedYear}`
-        : `Tahun ${selectedYear}`;
+        : `Tahun zakat ${tahunZakat.tahun_hijriah}H / ${tahunZakat.tahun_masehi}M`;
       
       // Build basis mode label
       const basisModeLabel = hakAmilConfig.basis_mode === 'net_after_reconciliation'
         ? 'Neto (Setelah Rekonsiliasi)'
         : 'Bruto (Sebelum Rekonsiliasi)';
 
-      await exportHakAmilPDF(summary, {
+      await exportHakAmilPDF(exportSummary, {
         periode,
         tahunZakatNama: `${tahunZakat.tahun_hijriah}H / ${tahunZakat.tahun_masehi}M`,
         basisMode: basisModeLabel,
@@ -160,7 +177,7 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
   };
 
   const handleExportExcel = async () => {
-    if (!summary || !tahunZakat || !hakAmilConfig) {
+    if (!exportSummary || !tahunZakat || !hakAmilConfig) {
       toast.error('Data belum siap untuk export');
       return;
     }
@@ -177,14 +194,14 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
       ];
       const periode = viewMode === 'monthly' 
         ? `${monthNames[parseInt(selectedMonth) - 1]} ${selectedYear}`
-        : `Tahun ${selectedYear}`;
+        : `Tahun zakat ${tahunZakat.tahun_hijriah}H / ${tahunZakat.tahun_masehi}M`;
       
       // Build basis mode label
       const basisModeLabel = hakAmilConfig.basis_mode === 'net_after_reconciliation'
         ? 'Neto (Setelah Rekonsiliasi)'
         : 'Bruto (Sebelum Rekonsiliasi)';
 
-      await exportHakAmilExcel(summary, {
+      await exportHakAmilExcel(exportSummary, {
         periode,
         tahunZakatNama: `${tahunZakat.tahun_hijriah}H / ${tahunZakat.tahun_masehi}M`,
         basisMode: basisModeLabel,
@@ -214,14 +231,14 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
 
   return (
     <div className="space-y-6">
-      {/* Filters and Export */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Filter & Export</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      {/* Data Table */}
+      <section className="space-y-4">
+            <ReportToolbar><Popover open={filterOpen} onOpenChange={(open) => { setFilterOpen(open); if (open) { onFilterOpen(); setDraftMode(viewMode); setDraftMonth(selectedMonth); setDraftYear(selectedYear); setDraftCategory(categoryFilter); } }}>
+              <PopoverTrigger asChild><Button variant="outline" className="h-9 w-full justify-between font-normal" aria-label="Filter hak amil"><span className="truncate">{tahunLabel}</span><Filter className="h-4 w-4" /></Button></PopoverTrigger>
+              <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] space-y-4">
+                <p className="font-medium">Filter hak amil</p><div className="space-y-2"><p className="text-sm font-medium">Tahun zakat</p>{tahunSelector}</div>
           {/* View Mode Tabs */}
-          <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as 'monthly' | 'yearly')}>
+          <Tabs value={draftMode} onValueChange={(v) => setDraftMode(v as 'monthly' | 'yearly')}>
             <TabsList className="grid w-full grid-cols-2">
               <TabsTrigger value="monthly">Per Bulan</TabsTrigger>
               <TabsTrigger value="yearly">Per Tahun</TabsTrigger>
@@ -229,12 +246,12 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
           </Tabs>
 
           {/* Filter Controls */}
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-4">
             {/* Month Picker (only for monthly view) */}
-            {viewMode === 'monthly' && (
+            {draftMode === 'monthly' && (
               <div>
                 <label className="text-sm font-medium mb-2 block">Bulan</label>
-                <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+                <Select value={draftMonth} onValueChange={setDraftMonth}>
                   <SelectTrigger>
                     <SelectValue placeholder="Pilih bulan" />
                   </SelectTrigger>
@@ -250,10 +267,10 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
             )}
 
             {/* Year Picker (for monthly view) */}
-            {viewMode === 'monthly' && (
+            {draftMode === 'monthly' && (
               <div>
                 <label className="text-sm font-medium mb-2 block">Tahun</label>
-                <Select value={selectedYear} onValueChange={setSelectedYear}>
+                <Select value={draftYear} onValueChange={setDraftYear}>
                   <SelectTrigger>
                     <SelectValue placeholder="Pilih tahun" />
                   </SelectTrigger>
@@ -272,8 +289,8 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
             <div>
               <label className="text-sm font-medium mb-2 block">Kategori</label>
               <Select
-                value={categoryFilter}
-                onValueChange={(v) => setCategoryFilter(v as HakAmilKategori | 'all')}
+                value={draftCategory}
+                onValueChange={(v) => setDraftCategory(v as HakAmilKategori | 'all')}
               >
                 <SelectTrigger>
                   <SelectValue placeholder="Semua kategori" />
@@ -290,56 +307,21 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
             </div>
           </div>
 
-          {/* Export Buttons */}
-          <div className="flex gap-2 pt-2">
-            <Button
-              variant="outline"
-              onClick={handleExportPDF}
-              disabled={exportingPDF || !summary || isLoading}
-            >
-              {exportingPDF ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Mengunduh...
-                </>
-              ) : (
-                <>
-                  <Download className="mr-2 h-4 w-4" />
-                  Export PDF
-                </>
-              )}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={handleExportExcel}
-              disabled={exportingExcel || !summary || isLoading}
-            >
-              {exportingExcel ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Mengunduh...
-                </>
-              ) : (
-                <>
-                  <FileSpreadsheet className="mr-2 h-4 w-4" />
-                  Export Excel
-                </>
-              )}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
+                {draftMode === 'yearly' && <p className="text-sm text-muted-foreground">Menggunakan tahun zakat yang dipilih di atas.</p>}
+                <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setFilterOpen(false)}>Batal</Button><Button onClick={() => { onApplyTahun(); setViewMode(draftMode); setSelectedMonth(draftMonth); setSelectedYear(draftYear); setCategoryFilter(draftCategory); setFilterOpen(false); }}>Terapkan</Button></div>
+              </PopoverContent>
+            </Popover></ReportToolbar>
+            <ReportExport info={summary?.beras_metrics && !isLoading ? `Beras: bruto ${formatNumber(summary.beras_metrics.total_bruto_kg)} kg; hak amil ${formatNumber(summary.beras_metrics.nominal_hak_amil_kg)} kg. Jumlah beras tidak termasuk total rupiah.` : "Jumlah beras tidak termasuk total rupiah. Rincian beras tersedia setelah laporan dimuat."} onPDF={handleExportPDF} onExcel={handleExportExcel} disabled={exportingPDF || exportingExcel || !summary || isLoading || isError}><ReportViewButtons view={view} onChange={setView} /></ReportExport>
       {/* Summary Stats */}
-      {!isLoading && summary && (
-        <div className="grid gap-4 md:grid-cols-4">
+      {view === 'summary' && !isLoading && exportSummary && (
+        <div className="grid gap-4 pt-4 md:grid-cols-4">
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium">Total Bruto</CardTitle>
+              <CardTitle className="text-sm font-medium">Total Bruto Uang</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold">
-                {formatCurrency(summary.grand_total_bruto)}
+                {formatCurrency(exportSummary.grand_total_bruto)}
               </div>
             </CardContent>
           </Card>
@@ -350,7 +332,7 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold">
-                {formatCurrency(summary.grand_total_rekonsiliasi)}
+                {formatCurrency(exportSummary.grand_total_rekonsiliasi)}
               </div>
             </CardContent>
           </Card>
@@ -361,119 +343,41 @@ export function LaporanHakAmil({ tahunZakatId }: LaporanHakAmilProps) {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold">
-                {formatCurrency(summary.grand_total_neto)}
+                {formatCurrency(exportSummary.grand_total_neto)}
               </div>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium">Total Hak Amil</CardTitle>
+              <CardTitle className="text-sm font-medium">Total Hak Amil Uang</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold text-primary">
-                {formatCurrency(summary.grand_total_hak_amil)}
+                {formatCurrency(exportSummary.grand_total_hak_amil)}
               </div>
             </CardContent>
           </Card>
         </div>
       )}
+      {view === 'summary' && !isLoading && !isError && exportSummary && <>
+        <p className="text-xs text-muted-foreground">{hakAmilConfig?.basis_mode === 'gross_before_reconciliation' ? 'Hak amil dihitung dari bruto sebelum rekonsiliasi.' : hakAmilConfig?.basis_mode === 'net_after_reconciliation' ? 'Hak amil dihitung dari neto setelah rekonsiliasi.' : 'Dasar perhitungan mengikuti konfigurasi tahun zakat.'} Angka beras tidak termasuk total uang.</p>
+        <div className="grid gap-4 md:grid-cols-2">
+          {categoryFilter !== 'beras' && <CategoryBreakdown title="Hak amil uang per kategori" records={filteredCategories.filter(item => item.kategori !== 'beras').map(item => ({ kategori: getCategoryLabel(item.kategori), jumlah: item.nominal_hak_amil }))} formatAmount={formatCurrency} />}
+          {(categoryFilter === 'all' || categoryFilter === 'beras') && summary?.beras_metrics && <Card><CardHeader className="pb-3"><CardTitle className="text-sm font-medium">Hak amil beras</CardTitle></CardHeader><CardContent><dl className="space-y-2 text-sm"><div className="flex justify-between gap-3"><dt className="text-muted-foreground">Bruto</dt><dd>{formatNumber(summary.beras_metrics.total_bruto_kg)} kg</dd></div><div className="flex justify-between gap-3"><dt className="text-muted-foreground">Penyesuaian</dt><dd>{formatNumber(summary.beras_metrics.total_rekonsiliasi_kg)} kg</dd></div><div className="flex justify-between gap-3"><dt className="text-muted-foreground">Neto</dt><dd>{formatNumber(summary.beras_metrics.total_neto_kg)} kg</dd></div><div className="flex justify-between gap-3 border-t pt-2 font-medium"><dt>Hak amil</dt><dd>{formatNumber(summary.beras_metrics.nominal_hak_amil_kg)} kg</dd></div></dl></CardContent></Card>}
+        </div>
+      </>}
+      {!isLoading && !!summary?.rekonsiliasi_belum_ditinjau?.count && <p role="alert" className="rounded-md border p-3 text-sm">{summary.rekonsiliasi_belum_ditinjau.count} rekonsiliasi belum memiliki kategori dan belum diperhitungkan dalam laporan: {formatCurrency(summary.rekonsiliasi_belum_ditinjau.uang)} dan {formatNumber(summary.rekonsiliasi_belum_ditinjau.beras)} kg. Admin dapat meninjau kategorinya pada Pengaturan.</p>}
 
-      {/* Data Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            Rincian Hak Amil{' '}
-            {viewMode === 'monthly'
-              ? `- ${months.find((m) => m.value === selectedMonth)?.label} ${selectedYear}`
-              : '- Per Tahun'}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {isLoading ? (
-            <div className="flex items-center justify-center py-8">
-              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              <span className="ml-2 text-sm text-muted-foreground">Memuat data...</span>
-            </div>
-          ) : !summary || filteredCategories.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-8 text-center">
-              <p className="text-sm text-muted-foreground">
-                Belum ada data hak amil untuk periode ini
-              </p>
-              <p className="text-xs text-muted-foreground mt-1">
-                Data akan muncul setelah ada transaksi pemasukan
-              </p>
-            </div>
-          ) : (
-            <div className="rounded-md border overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Kategori</TableHead>
-                    <TableHead className="text-right">Bruto</TableHead>
-                    <TableHead className="text-right">Rekonsiliasi</TableHead>
-                    <TableHead className="text-right">Neto</TableHead>
-                    <TableHead className="text-right">% Hak Amil</TableHead>
-                    <TableHead className="text-right">Nominal Hak Amil</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredCategories.map((category) => (
-                    <TableRow key={category.kategori}>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <Badge variant={getCategoryBadgeVariant(category.kategori)}>
-                            {getCategoryLabel(category.kategori)}
-                          </Badge>
-                          {category.persen_hak_amil === 0 && (
-                            <span className="text-xs text-muted-foreground">
-                              (Tidak diambil)
-                            </span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatCurrency(category.total_bruto)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatCurrency(category.total_rekonsiliasi)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatCurrency(category.total_neto)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatNumber(category.persen_hak_amil)}%
-                      </TableCell>
-                      <TableCell className="text-right font-semibold">
-                        {formatCurrency(category.nominal_hak_amil)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {/* Totals Row (only show if filtering all categories) */}
-                  {categoryFilter === 'all' && (
-                    <TableRow className="bg-muted/50 font-semibold">
-                      <TableCell>Total</TableCell>
-                      <TableCell className="text-right">
-                        {formatCurrency(summary.grand_total_bruto)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatCurrency(summary.grand_total_rekonsiliasi)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatCurrency(summary.grand_total_neto)}
-                      </TableCell>
-                      <TableCell className="text-right">—</TableCell>
-                      <TableCell className="text-right">
-                        {formatCurrency(summary.grand_total_hak_amil)}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          {isError ? <div role="alert">Laporan belum dapat dimuat. <Button variant="outline" onClick={() => void (viewMode === 'monthly' ? retryMonthly() : retryYearly())}>Coba lagi</Button></div> : view === 'summary' ? isLoading ? <p className="pt-4 text-sm text-muted-foreground">Memuat data...</p> : !summary && <p className="pt-4 text-sm text-muted-foreground">Belum ada data hak amil untuk periode ini.</p> : <ReportDataTable<(typeof filteredCategories)[number]> pageKey="laporan-hak-amil" rows={filteredCategories} isLoading={isLoading} getId={row => row.kategori} resetKey={`${tahunZakatId}:${viewMode}:${selectedMonth}:${selectedYear}:${categoryFilter}`} columns={[
+            { key: 'kategori', label: 'Kategori', value: row => getCategoryLabel(row.kategori), render: row => <Badge variant={getCategoryBadgeVariant(row.kategori)}>{getCategoryLabel(row.kategori)}{row.persen_hak_amil === 0 ? ' (Tidak diambil)' : ''}</Badge> },
+            { key: 'bruto', label: 'Bruto', value: row => row.kategori === 'beras' ? summary?.beras_metrics?.total_bruto_kg ?? 0 : row.total_bruto, render: row => row.kategori === 'beras' ? `${formatNumber(summary?.beras_metrics?.total_bruto_kg ?? 0)} kg` : formatCurrency(row.total_bruto) },
+            { key: 'rekonsiliasi', label: 'Rekonsiliasi', value: row => row.kategori === 'beras' ? summary?.beras_metrics?.total_rekonsiliasi_kg ?? 0 : row.total_rekonsiliasi, render: row => row.kategori === 'beras' ? `${formatNumber(summary?.beras_metrics?.total_rekonsiliasi_kg ?? 0)} kg` : formatCurrency(row.total_rekonsiliasi) },
+            { key: 'neto', label: 'Neto', value: row => row.kategori === 'beras' ? summary?.beras_metrics?.total_neto_kg ?? 0 : row.total_neto, render: row => row.kategori === 'beras' ? `${formatNumber(summary?.beras_metrics?.total_neto_kg ?? 0)} kg` : formatCurrency(row.total_neto) },
+            { key: 'persen', label: '% Hak Amil', value: row => row.persen_hak_amil, render: row => `${formatNumber(row.persen_hak_amil)}%` },
+            { key: 'nominal', label: 'Nominal Hak Amil', value: row => row.kategori === 'beras' ? summary?.beras_metrics?.nominal_hak_amil_kg ?? 0 : row.nominal_hak_amil, render: row => row.kategori === 'beras' ? `${formatNumber(summary?.beras_metrics?.nominal_hak_amil_kg ?? 0)} kg` : formatCurrency(row.nominal_hak_amil) },
+          ]} />}
+      </section>
     </div>
   );
 }

@@ -341,13 +341,15 @@ Prioritas rancangan di atas merupakan usulan hasil eksplorasi untuk ditinjau ber
 
 ## 13. Pertanyaan terbuka dan keputusan implementasi berikutnya
 
+Peninjauan awal task 1 (13 November 2026): nama lengkap wajib dan atribut lain opsional; hubungan keluarga minimum antarindividu dengan penanggung jawab opsional; satu akun aktif per individu, target 10.000 Kontak/3 detik dan ukuran uji tugas tetap usulan sementara. Belum ada konfirmasi pengurus, data volume/perangkat operasional, penanggung jawab serta kapasitas batch, atau hasil uji peserta. Pertanyaan di bawah tetap terbuka; aturan kuota dan konteks perwakilan Qurban difinalkan pada task 7–8. Rincian asumsi, risiko dan rencana verifikasi ada di [inventaris task 1](verifikasi-kontak-terpusat-task-1.md).
+
 1. Siapa penanggung jawab pemetaan data lama dan berapa kapasitas peninjauan per minggu? Hasil inventaris tahap 1 digunakan untuk menyusun batch.
 2. Bagaimana pengurus ingin mencatat hubungan keluarga yang berubah atau mempunyai beberapa konteks tanggungan? Wireframe dan contoh data tahap 1 digunakan untuk menetapkan pilihan hubungan minimum.
 3. Apakah ada beberapa akun aktif milik individu yang sama pada data operasional? Jika ada, admin memerlukan keputusan penautan sesuai inventaris dan rancangan FR-KON-028.
 4. Kolom pribadi tambahan apa yang benar-benar dibutuhkan pengurus? Nama lengkap wajib dan atribut tambahan opsional menjadi rancangan awal sampai kebutuhan khusus ditetapkan.
 5. Berapa volume Kontak dan karakteristik perangkat operasional? Inventaris menjadi dasar penerimaan target performa.
-6. Bagaimana aturan hak distribusi ketika individu mempunyai beberapa share atau beberapa kategori penerima dalam satu event? Inventaris aturan existing dan keputusan pengurus digunakan untuk memfinalkan kuota tahap 5B.
-7. Apakah pendaftar, pembayar dan individu atas nama Qurban dapat berbeda, termasuk atas nama almarhum? Catat contoh aktual dan atribut minimum sebelum mengaktifkan alur perwakilan tambahan.
+6. Hak distribusi Qurban telah ditetapkan pada [task 8.1](kontrak-kuota-kupon-qurban-task-8-1.md): dasar awal kupon pengurban dihitung dari bagian yang lunas, kuota dapat disesuaikan, dan hak gabungan pengurban serta mustahik ditentukan pengurus kasus per kasus. Penerapan dan penanganan kupon lama dilanjutkan pada tahap 5B.
+7. Apakah pendaftar, pembayar dan individu atas nama Qurban dapat berbeda, termasuk atas nama almarhum? Keputusan sementara pengguna: belum ada aturan pengurus; gunakan Kontak perwakilan dan catatan khusus saat pembayaran. Catatan itu tidak menetapkan identitas atau kewenangan wakil. Catat contoh aktual dan atribut minimum sebelum mengaktifkan alur perwakilan tambahan. Implementasi catatan pembayaran dijadwalkan pada task 7.6.
 8. Apakah pengambilan kupon oleh wakil perlu dicatat? Jika diperlukan, tentukan identitas wakil dan bukti kewenangan sesuai prosedur pengurus pada pengembangan P1.
 9. Kapan integrasi penuh Pinjaman diprioritaskan? Jadwal dan cakupan rinci ditetapkan pada PRD lanjutan.
 

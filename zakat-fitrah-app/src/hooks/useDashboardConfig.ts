@@ -137,39 +137,18 @@ export function useCreateDashboard() {
         return created;
       }
 
-      const { data, error } = await db
-        .from('dashboard_configs')
-        .insert({
+      const { data, error } = await db.rpc('dashboard_create_v1', {
+        p_dashboard: {
           title: input.title,
           description: input.description ?? null,
           visibility: input.visibility,
           stat_card_columns: input.stat_card_columns,
           sort_order: input.sort_order ?? 0,
-        })
-        .select()
-        .single();
-
+        },
+        p_widgets: templateWidgets.map((widget, index) => ({ ...widget, sort_order: widget.sort_order ?? index })),
+      });
       if (error) throw error;
-
-      const created = data as unknown as DashboardConfig;
-
-      if (templateWidgets.length > 0) {
-        const widgetsPayload = templateWidgets.map((w, index) => ({
-          dashboard_id: created.id,
-          widget_type: w.widget_type,
-          sort_order: w.sort_order ?? index,
-          width: w.width,
-          config: w.config,
-        }));
-
-        const { error: widgetInsertError } = await db
-          .from('dashboard_widgets')
-          .insert(widgetsPayload);
-
-        if (widgetInsertError) throw widgetInsertError;
-      }
-
-      return created;
+      return data as unknown as DashboardConfig;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['dashboard-configs'] });

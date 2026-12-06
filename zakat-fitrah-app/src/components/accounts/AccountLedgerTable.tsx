@@ -12,16 +12,24 @@ interface AccountLedgerTableProps {
   entries: Array<{
     id: string;
     date?: string;
+    entry_date?: string;
     tanggal?: string;
     mutation_type?: string;
+    entry_type?: string;
     tipe_mutasi?: string;
     amount?: number;
+    amount_rp?: number;
     nominal?: number;
     reference?: string | null;
+    reference_no?: string | null;
+    manual_reconciliation_ref?: string | null;
     referensi?: string | null;
     note?: string | null;
+    notes?: string | null;
     catatan?: string | null;
     running_balance?: number;
+    running_balance_after_rp?: number;
+    saldo_hitung_rp?: number;
     saldo_berjalan?: number;
   }>;
   isLoading?: boolean;
@@ -68,17 +76,17 @@ export function AccountLedgerTable({ entries, isLoading }: AccountLedgerTablePro
             </TableHeader>
             <TableBody>
               {entries.map((entry) => {
-                const mutationType = entry.mutation_type || entry.tipe_mutasi || '-';
-                const amount = Number(entry.amount ?? entry.nominal ?? 0);
-                const runningBalance = Number(entry.running_balance ?? entry.saldo_berjalan ?? 0);
+                const mutationType = entry.entry_type || entry.mutation_type || entry.tipe_mutasi || '-';
+                const amount = Number(entry.amount_rp ?? entry.amount ?? entry.nominal ?? 0);
+                const runningBalance = Number(entry.saldo_hitung_rp ?? entry.running_balance_after_rp ?? entry.running_balance ?? entry.saldo_berjalan ?? 0);
 
                 return (
                   <TableRow key={entry.id}>
-                    <TableCell>{formatDate(entry.date || entry.tanggal)}</TableCell>
+                    <TableCell>{formatDate(entry.entry_date || entry.date || entry.tanggal)}</TableCell>
                     <TableCell className="uppercase">{mutationType}</TableCell>
                     <TableCell className="text-right">{formatCurrency(amount)}</TableCell>
-                    <TableCell>{entry.reference || entry.referensi || '-'}</TableCell>
-                    <TableCell>{entry.note || entry.catatan || '-'}</TableCell>
+                    <TableCell>{entry.reference_no || entry.manual_reconciliation_ref || entry.reference || entry.referensi || '-'}</TableCell>
+                    <TableCell>{entry.notes || entry.note || entry.catatan || '-'}</TableCell>
                     <TableCell className="text-right">{formatCurrency(runningBalance)}</TableCell>
                   </TableRow>
                 );

@@ -25,11 +25,12 @@ import type { QurbanAnimal, QurbanEvent, QurbanShareWithMuzakki } from '@/types/
 import { getMaxSlots } from '@/types/qurban'
 import {
   useQurbanShareList,
-  useUpdateSharePayment,
   useRemoveQurbanShare,
 } from '@/hooks/useQurbanShares'
 import { useAuth } from '@/lib/auth'
 import { SlotAssignDialog } from '@/components/qurban/SlotAssignDialog'
+import { QurbanPaymentDialog } from '@/components/qurban/QurbanPaymentDialog'
+import { QurbanShareVersions } from '@/components/qurban/QurbanShareVersions'
 import { downloadQurbanShareReceipt } from '@/components/qurban/qurbanReceipt'
 
 export interface AnimalDetailDialogProps {
@@ -64,7 +65,7 @@ export function AnimalDetailDialog({
     open ? animal.id : null
   )
 
-  const updatePayment = useUpdateSharePayment()
+  const [paymentTarget, setPaymentTarget] = useState<QurbanShareWithMuzakki | null>(null)
   const removeShare = useRemoveQurbanShare()
 
   // Slot assign dialog state
@@ -85,12 +86,6 @@ export function AnimalDetailDialog({
   const lunasList = shares.filter((s) => s.status_pembayaran === 'lunas')
   const totalTerkumpul = lunasList.reduce((sum, s) => sum + s.nominal, 0)
   const totalHarus = shares.reduce((sum, s) => sum + s.nominal, 0)
-
-  const handleTogglePayment = (share: QurbanShareWithMuzakki) => {
-    const newStatus =
-      share.status_pembayaran === 'lunas' ? 'belum_bayar' : 'lunas'
-    updatePayment.mutate({ id: share.id, animal_id: share.animal_id, status_pembayaran: newStatus })
-  }
 
   const handleConfirmDelete = () => {
     if (!deleteTarget) return
@@ -186,9 +181,12 @@ export function AnimalDetailDialog({
                         </span>
 
                         {/* Name */}
-                        <span className="flex-1 font-medium truncate">
+                        <div className="flex-1 font-medium">
                           {isViewer ? '—' : share.muzakki.nama_kk}
-                        </span>
+                          {!isViewer && share.identitas_snapshot?.nama && share.identitas_snapshot.nama !== share.muzakki.nama_kk && <span className="block text-xs text-muted-foreground">Saat dicatat: {share.identitas_snapshot.nama}</span>}
+                          {!isViewer && share.payment_note && <span className="block text-xs text-muted-foreground">Catatan pembayaran: {share.payment_note}</span>}
+                          {canWrite && <QurbanShareVersions shareId={share.id} />}
+                        </div>
 
                         {/* Nominal */}
                         <span className="text-muted-foreground text-xs shrink-0">
@@ -216,12 +214,9 @@ export function AnimalDetailDialog({
                               variant="ghost"
                               size="sm"
                               className="text-xs h-7 px-2"
-                              disabled={updatePayment.isPending}
-                              onClick={() => handleTogglePayment(share)}
+                              onClick={() => setPaymentTarget(share)}
                             >
-                              {share.status_pembayaran === 'lunas'
-                                ? 'Batal Lunas'
-                                : 'Tandai Lunas'}
+                              Pembayaran
                             </Button>
 
                             {/* Print receipt */}
@@ -318,6 +313,8 @@ export function AnimalDetailDialog({
           suggestedNominal={suggestedNominal}
         />
       )}
+
+      {paymentTarget && <QurbanPaymentDialog share={paymentTarget} onClose={() => setPaymentTarget(null)} />}
 
       {/* Delete confirmation */}
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => { if (!o) setDeleteTarget(null) }}>

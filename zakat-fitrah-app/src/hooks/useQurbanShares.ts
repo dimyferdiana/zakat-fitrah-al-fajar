@@ -3,6 +3,17 @@ import { supabase } from '@/lib/supabase'
 import { toast } from 'sonner'
 import type { QurbanShareWithMuzakki, QurbanShareFlat, QurbanShareListParams } from '@/types/qurban'
 import { getMaxSlots } from '@/types/qurban'
+import { contactRpc } from '@/hooks/useContacts'
+import type { QurbanShare } from '@/types/qurban'
+
+function paymentError(error: Error) {
+  const message = error.message
+  if (message.includes('QURBAN_AUTO_COUPON_REVIEW_REQUIRED')) return 'Kupon dari bagian ini masih aktif atau sudah ditebus. Tinjau kupon sebelum mengubah pembayaran.'
+  if (message.includes('QURBAN_CATEGORY_DECISION_REQUIRED')) return 'Kontak juga memiliki hak mustahik. Isi catatan pembayaran dengan keputusan pengurus sebelum melunasi.'
+  if (message.includes('QURBAN_AUTO_EVENT_EXPIRED')) return 'Tanggal event sudah lewat. Periksa tanggal event sebelum menerbitkan kupon otomatis.'
+  if (message.includes('QURBAN_LEGACY_SHARE_REVIEW_REQUIRED') || message.includes('QURBAN_QUOTA_EXCEEDED')) return 'Kupon lama atau kuota perlu ditinjau sebelum penerbitan otomatis.'
+  return message
+}
 
 export interface MuzakkiMaster {
   id: string
@@ -31,10 +42,17 @@ export function useQurbanShareList(animalId: string | null) {
 }
 
 interface AssignQurbanShareInput {
+  request_id: string
+  event_id: string
   animal_id: string
-  muzakki_id: string
+  contact_id: string
   urutan: number
   nominal: number
+  status_pembayaran?: 'belum_bayar' | 'lunas'
+  payment_note?: string
+  registrant_contact_id?: string
+  payer_contact_id?: string
+  representative_contact_id?: string
   catatan?: string
 }
 
@@ -43,53 +61,34 @@ export function useAssignQurbanShare() {
 
   return useMutation({
     mutationFn: async (input: AssignQurbanShareInput) => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) throw new Error('User not authenticated')
-
-      // App-level slot check
-      const { data: animal, error: animalError } = await supabase
-        .from('qurban_animals')
-        .select('jenis')
-        .eq('id', input.animal_id)
-        .single()
-
-      if (animalError) throw animalError
-
-      const maxSlots = getMaxSlots(animal.jenis as 'sapi' | 'kambing')
-
-      const { count, error: countError } = await supabase
-        .from('qurban_shares')
-        .select('id', { count: 'exact', head: true })
-        .eq('animal_id', input.animal_id)
-
-      if (countError) throw countError
-
-      if ((count || 0) >= maxSlots) {
-        throw new Error('Slot sudah penuh')
-      }
-
-      const { data, error } = await supabase
-        .from('qurban_shares')
-        .insert({
-          animal_id: input.animal_id,
-          muzakki_id: input.muzakki_id,
-          urutan: input.urutan,
-          nominal: input.nominal,
-          catatan: input.catatan ?? null,
-          created_by: user.id,
-        })
-        .select()
-        .single()
-
-      if (error) throw error
-      return data
+      return contactRpc<QurbanShare>('qurban_assign_payment_v1', {
+        p_request: input.request_id, p_event: input.event_id, p_animal: input.animal_id,
+        p_contact: input.contact_id, p_slot: input.urutan, p_nominal: input.nominal,
+        p_status: input.status_pembayaran ?? 'belum_bayar', p_payment_note: input.payment_note ?? null,
+        p_registrant: input.registrant_contact_id ?? null, p_payer: input.payer_contact_id ?? null,
+        p_note: input.catatan ?? null, p_representative: input.representative_contact_id ?? null,
+      })
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['qurban-shares', variables.animal_id] })
-      toast.success('Peserta qurban berhasil ditambahkan')
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-share-versions'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban_available_slots'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-shares-flat'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-coupons'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-entitlements'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-recipient-selection'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-muzakki-distribution-status'] })
+      toast.success(variables.status_pembayaran === 'lunas' ? 'Peserta disimpan dan kupon pengurban diterbitkan' : 'Peserta qurban berhasil ditambahkan')
     },
-    onError: (error: Error) => {
-      toast.error(`Gagal menambahkan peserta qurban: ${error.message}`)
+    onError: (error: Error, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['qurban-shares', variables.animal_id] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-share-versions'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban_available_slots'] })
+      toast.error(`Gagal menambahkan peserta qurban: ${paymentError(error)}`)
     },
   })
 }
@@ -98,6 +97,9 @@ interface UpdateSharePaymentInput {
   id: string
   animal_id: string
   status_pembayaran: 'belum_bayar' | 'lunas'
+  expected_status: 'belum_bayar' | 'lunas'
+  payment_note: string | null
+  request_id: string
 }
 
 export function useUpdateSharePayment() {
@@ -105,15 +107,7 @@ export function useUpdateSharePayment() {
 
   return useMutation({
     mutationFn: async (input: UpdateSharePaymentInput) => {
-      const { data, error } = await supabase
-        .from('qurban_shares')
-        .update({ status_pembayaran: input.status_pembayaran })
-        .eq('id', input.id)
-        .select()
-        .single()
-
-      if (error) throw error
-      return data
+      return contactRpc<QurbanShare>('qurban_update_payment_v1', { p_request: input.request_id, p_share: input.id, p_expected_status: input.expected_status, p_status: input.status_pembayaran, p_payment_note: input.payment_note })
     },
     onMutate: async (variables) => {
       await queryClient.cancelQueries({ queryKey: ['qurban-shares', variables.animal_id] })
@@ -132,16 +126,24 @@ export function useUpdateSharePayment() {
     },
     onSuccess: (_data, variables) => {
       const label = variables.status_pembayaran === 'lunas' ? 'Lunas' : 'Belum Bayar'
-      toast.success(`Status pembayaran diperbarui menjadi ${label}`)
+      toast.success(variables.status_pembayaran === 'lunas' ? 'Pembayaran lunas dan kupon pengurban diterbitkan' : `Status pembayaran diperbarui menjadi ${label}`)
     },
     onError: (error: Error, variables, context) => {
       if (context?.previousData) {
         queryClient.setQueryData(['qurban-shares', variables.animal_id], context.previousData)
       }
-      toast.error(`Gagal memperbarui status pembayaran: ${error.message}`)
+      toast.error(`Gagal memperbarui status pembayaran: ${paymentError(error)}`)
     },
     onSettled: (_data, _error, variables) => {
       queryClient.invalidateQueries({ queryKey: ['qurban-shares', variables.animal_id] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-share-versions'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-shares-flat'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-coupons'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-entitlements'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-recipient-selection'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-muzakki-distribution-status'] })
     },
   })
 }
@@ -165,6 +167,9 @@ export function useRemoveQurbanShare() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['qurban-shares', variables.animal_id] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['qurban-share-versions'] })
+      queryClient.invalidateQueries({ queryKey: ['contacts', 'qurban-history'] })
       toast.success('Peserta qurban berhasil dihapus')
     },
     onError: (error: Error) => {
@@ -201,6 +206,7 @@ export interface AvailableAnimalSlot {
   event_id: string
   sisa_slot: number
   harga_per_peserta: number
+  next_slot: number
 }
 
 export function useAvailableAnimalSlots(eventId?: string) {
@@ -209,7 +215,7 @@ export function useAvailableAnimalSlots(eventId?: string) {
     queryFn: async (): Promise<AvailableAnimalSlot[]> => {
       let query = supabase
         .from('qurban_animals')
-        .select('id, nomor, jenis, event_id, harga, qurban_shares(count)')
+        .select('id, nomor, jenis, event_id, harga, qurban_shares(urutan)')
 
       if (eventId) {
         query = query.eq('event_id', eventId)
@@ -222,7 +228,8 @@ export function useAvailableAnimalSlots(eventId?: string) {
       const slots: AvailableAnimalSlot[] = (data || [])
         .map((animal) => {
           const maxSlots = getMaxSlots(animal.jenis as 'sapi' | 'kambing')
-          const assignedCount = animal.qurban_shares?.[0]?.count ?? 0
+          const used = new Set((animal.qurban_shares ?? []).map((share) => share.urutan))
+          const assignedCount = used.size
           const harga = animal.harga ?? 0
           const divisor = animal.jenis === 'sapi' ? 7 : 1
           return {
@@ -232,6 +239,7 @@ export function useAvailableAnimalSlots(eventId?: string) {
             event_id: animal.event_id,
             sisa_slot: maxSlots - assignedCount,
             harga_per_peserta: divisor > 0 ? Math.round(harga / divisor) : 0,
+            next_slot: Array.from({ length: maxSlots }, (_, index) => index + 1).find((number) => !used.has(number)) ?? 0,
           }
         })
         .filter((slot) => slot.sisa_slot > 0)
@@ -246,12 +254,12 @@ export function useQurbanShareListFlat(params: QurbanShareListParams) {
   const { eventId, status, search, page = 1, pageSize = 20 } = params
 
   return useQuery({
-    queryKey: ['qurban-shares-flat', eventId, status, search, page],
+    queryKey: ['qurban-shares-flat', eventId, status, search, page, pageSize],
     queryFn: async (): Promise<{ data: QurbanShareFlat[]; count: number }> => {
       let query = supabase
         .from('qurban_shares')
         .select(`
-          id, animal_id, urutan, nominal, status_pembayaran, catatan, created_at, muzakki_id,
+          id, animal_id, urutan, nominal, status_pembayaran, catatan, payment_note, contact_id, identitas_snapshot, context_snapshot, legacy_source_context, created_at, muzakki_id,
           muzakki!inner(id, nama_kk, no_telp),
           qurban_animals!inner(id, nomor, jenis, event_id,
             qurban_events!inner(id, nama, tanggal)
@@ -283,6 +291,11 @@ export function useQurbanShareListFlat(params: QurbanShareListParams) {
         nominal: row.nominal,
         status_pembayaran: row.status_pembayaran as QurbanShareFlat['status_pembayaran'],
         catatan: row.catatan,
+        payment_note: (row as unknown as QurbanShare).payment_note,
+        contact_id: (row as unknown as QurbanShare).contact_id,
+        identitas_snapshot: (row as unknown as QurbanShare).identitas_snapshot,
+        context_snapshot: (row as unknown as QurbanShare).context_snapshot,
+        legacy_source_context: (row as unknown as QurbanShare).legacy_source_context,
         created_at: row.created_at,
         muzakki_id: row.muzakki_id,
         muzakki_nama: row.muzakki?.nama_kk ?? '',

@@ -17,13 +17,15 @@ export function DashboardTabSwitcher({
   }
 
   return (
-    <div className="flex gap-1 overflow-x-auto border-b pb-0">
+    <nav aria-label="Pilih dashboard" className="flex gap-4 overflow-x-auto border-b px-4 sm:px-6">
       {dashboards.map((d) => (
         <button
           key={d.id}
+          type="button"
+          aria-current={activeDashboardId === d.id ? 'page' : undefined}
           onClick={() => onSelect(d.id)}
           className={cn(
-            'shrink-0 px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px',
+            'shrink-0 whitespace-nowrap border-b-2 px-1 py-3 text-sm font-medium transition-colors',
             activeDashboardId === d.id
               ? 'border-primary text-primary'
               : 'border-transparent text-muted-foreground hover:text-foreground hover:border-muted-foreground'
@@ -32,6 +34,6 @@ export function DashboardTabSwitcher({
           {d.title}
         </button>
       ))}
-    </div>
+    </nav>
   );
 }

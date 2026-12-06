@@ -405,6 +405,8 @@ export interface HakAmilSummary {
   grand_total_rekonsiliasi: number;
   grand_total_neto: number;
   grand_total_hak_amil: number;
+  beras_metrics?: { total_bruto_kg: number; total_rekonsiliasi_kg: number; total_neto_kg: number; nominal_hak_amil_kg: number };
+  rekonsiliasi_belum_ditinjau?: { count: number; uang: number; beras: number };
 }
 
 export interface HakAmilExportFilters {
@@ -442,9 +444,14 @@ export const exportHakAmilPDF = (
   pdf.setFont('helvetica', 'normal');
   pdf.text(getBasisModeLabel(filters.basisMode), 45, y);
   y += 10;
+  if (summary.rekonsiliasi_belum_ditinjau?.count) {
+    pdf.setFontSize(8);
+    pdf.text(`Catatan: ${summary.rekonsiliasi_belum_ditinjau.count} rekonsiliasi belum berkategori tidak dihitung.`, 20, y);
+    y += 6;
+  }
   
   // Category table
-  const tableData = summary.categories.map((cat) => [
+  const tableData = summary.categories.filter(cat => cat.kategori !== 'beras').map((cat) => [
     getKategoriLabel(cat.kategori),
     formatCurrency(cat.total_bruto),
     formatCurrency(cat.total_rekonsiliasi),
@@ -455,13 +462,14 @@ export const exportHakAmilPDF = (
   
   // Add grand total row
   tableData.push([
-    'TOTAL',
+    'TOTAL UANG',
     formatCurrency(summary.grand_total_bruto),
     formatCurrency(summary.grand_total_rekonsiliasi),
     formatCurrency(summary.grand_total_neto),
     '-',
     formatCurrency(summary.grand_total_hak_amil),
   ]);
+  if (summary.beras_metrics) tableData.push(['Beras (kg)', `${summary.beras_metrics.total_bruto_kg} kg`, `${summary.beras_metrics.total_rekonsiliasi_kg} kg`, `${summary.beras_metrics.total_neto_kg} kg`, formatPercentage(summary.categories.find(cat => cat.kategori === 'beras')?.persen_hak_amil ?? 0), `${summary.beras_metrics.nominal_hak_amil_kg} kg`]);
   
   autoTable(pdf, {
     startY: y,
@@ -480,7 +488,7 @@ export const exportHakAmilPDF = (
     },
     didParseCell: function(data) {
       // Make the last row (TOTAL) bold
-      if (data.row.index === tableData.length - 1) {
+      if (data.row.index === tableData.findIndex(row => row[0] === 'TOTAL UANG')) {
         data.cell.styles.fontStyle = 'bold';
         data.cell.styles.fillColor = [229, 231, 235];
       }
@@ -502,12 +510,13 @@ export const exportHakAmilExcel = (
     ['Periode', filters.periode],
     ['Tahun Zakat', filters.tahunZakatNama],
     ['Basis Kalkulasi', getBasisModeLabel(filters.basisMode)],
+    ...(summary.rekonsiliasi_belum_ditinjau?.count ? [['Catatan', `${summary.rekonsiliasi_belum_ditinjau.count} rekonsiliasi belum berkategori tidak dihitung.`]] : []),
     [],
     ['Kategori', 'Bruto', 'Rekonsiliasi', 'Neto', 'Persen (%)', 'Nominal Hak Amil'],
   ];
   
   // Add category rows
-  summary.categories.forEach((cat) => {
+  summary.categories.filter(cat => cat.kategori !== 'beras').forEach((cat) => {
     rows.push([
       getKategoriLabel(cat.kategori),
       formatCurrency(cat.total_bruto),
@@ -520,13 +529,14 @@ export const exportHakAmilExcel = (
   
   // Add grand total row
   rows.push([
-    'TOTAL',
+    'TOTAL UANG',
     formatCurrency(summary.grand_total_bruto),
     formatCurrency(summary.grand_total_rekonsiliasi),
     formatCurrency(summary.grand_total_neto),
     '-',
     formatCurrency(summary.grand_total_hak_amil),
   ]);
+  if (summary.beras_metrics) rows.push(['Beras (kg)', summary.beras_metrics.total_bruto_kg, summary.beras_metrics.total_rekonsiliasi_kg, summary.beras_metrics.total_neto_kg, formatPercentage(summary.categories.find(cat => cat.kategori === 'beras')?.persen_hak_amil ?? 0), summary.beras_metrics.nominal_hak_amil_kg]);
   
   const ws = XLSX.utils.aoa_to_sheet(rows);
   

@@ -30,11 +30,16 @@ export interface Mustahik {
   kategori_mustahik?: KategoriMustahik;
   has_received?: boolean;
   orang_id?: string | null;
+  contact_id?: string | null;
 }
 
 export interface MustahikListParams {
+  sortBy?: 'nama' | 'alamat' | 'jumlah_anggota' | 'is_active' | 'kategori';
+  sortOrder?: 'asc' | 'desc';
   search?: string;
   kategori_id?: string;
+  kategori_ids?: string[];
+  statuses?: ('aktif' | 'non-aktif')[];
   status?: 'aktif' | 'non-aktif' | 'semua';
   page?: number;
   limit?: number;
@@ -58,8 +63,12 @@ export interface DistribusiHistory {
   id: string;
   tahun_zakat_id: string;
   jenis_distribusi: string;
-  jumlah: number;
+  jumlah_beras_kg: number | null;
+  jumlah_uang_rp: number | null;
+  status: string;
   tanggal_distribusi: string;
+  jumlah?: number | null;
+  identitas_snapshot?: { nama: string; alamat?: string | null; jumlah_anggota?: number } | null;
   tahun_zakat?: {
     tahun_hijriah: string;
     tahun_masehi: number;
@@ -78,7 +87,8 @@ export function useMustahikList(params: MustahikListParams) {
       let query = supabase
         .from('mustahik')
         .select('*, kategori_mustahik(id, nama, deskripsi)', { count: 'exact' })
-        .order('created_at', { ascending: false });
+        .order(params.sortBy === 'kategori' ? 'kategori_mustahik(nama)' : (params.sortBy ?? 'created_at'), { ascending: params.sortBy ? params.sortOrder !== 'desc' : false })
+        .order('id', { ascending: false });
 
       // Search filter
       if (params.search) {
@@ -86,14 +96,15 @@ export function useMustahikList(params: MustahikListParams) {
       }
 
       // Kategori filter
-      if (params.kategori_id) {
-        query = query.eq('kategori_id', params.kategori_id);
-      }
+      if (params.kategori_ids?.length) query = query.in('kategori_id', params.kategori_ids);
+      else if (params.kategori_id) query = query.eq('kategori_id', params.kategori_id);
 
       // Status filter
-      if (params.status === 'aktif') {
+      if (params.statuses?.length === 1) {
+        query = query.eq('is_active', params.statuses[0] === 'aktif');
+      } else if (!params.statuses && params.status === 'aktif') {
         query = query.eq('is_active', true);
-      } else if (params.status === 'non-aktif') {
+      } else if (!params.statuses && params.status === 'non-aktif') {
         query = query.eq('is_active', false);
       }
 
@@ -160,16 +171,20 @@ export function useMustahikHistory(mustahikId: string | null) {
     queryKey: ['mustahik-history', mustahikId],
     queryFn: async () => {
       if (!mustahikId) return [];
-      if (OFFLINE_MODE) return [];
+      if (OFFLINE_MODE) return offlineStore.distribusi.filter(item => item.mustahik_id === mustahikId).map(item => ({ ...item, jumlah_beras_kg: item.jenis_distribusi === 'beras' ? item.jumlah : null, jumlah_uang_rp: item.jenis_distribusi === 'uang' ? item.jumlah : null }));
 
-      const { data, error } = await supabase
+      const query = mustahikClient
         .from('distribusi_zakat')
-        .select('id, tahun_zakat_id, jenis_distribusi, jumlah, tanggal_distribusi, tahun_zakat(tahun_hijriah, tahun_masehi)')
+        .select('id, tahun_zakat_id, jenis_distribusi, jumlah, jumlah_beras_kg, jumlah_uang_rp, status, tanggal_distribusi, identitas_snapshot, tahun_zakat(tahun_hijriah, tahun_masehi)')
         .eq('mustahik_id', mustahikId)
-        .order('tanggal_distribusi', { ascending: false });
-
-      if (error) throw error;
-      return data as DistribusiHistory[];
+        .order('tanggal_distribusi', { ascending: false }).order('id', { ascending: false });
+      const rows: DistribusiHistory[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await query.range(from, from + 999);
+        if (error) throw error;
+        rows.push(...(data as unknown as DistribusiHistory[]));
+        if (data.length < 1000) return rows;
+      }
     },
     enabled: !!mustahikId,
   });
@@ -185,59 +200,24 @@ export function usePreviousYearMustahik(tahunMasehi: number) {
       const { data: tahunZakat, error: tahunError } = await supabase
         .from('tahun_zakat')
         .select('id')
-        .eq('tahun_masehi', tahunMasehi - 1)
-        .single();
+        .eq('tahun_masehi', tahunMasehi - 1);
 
-      if (tahunError || !tahunZakat) return [];
+      if (tahunError) throw tahunError;
+      if (!tahunZakat?.length) return [];
 
       // Get mustahik who received distribution last year
-      const { data, error } = await supabase
-        .from('distribusi_zakat')
-        .select('mustahik_id, mustahik(*, kategori_mustahik(nama))')
-        .eq('tahun_zakat_id', tahunZakat.id);
-
-      if (error) throw error;
-
-      // Extract unique mustahik
-      const uniqueMustahik = new Map();
-      data?.forEach((item) => {
-        if (item.mustahik && !uniqueMustahik.has(item.mustahik.id)) {
-          uniqueMustahik.set(item.mustahik.id, item.mustahik);
-        }
-      });
+      const uniqueMustahik = new Map<string, Mustahik>();
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await supabase.from('distribusi_zakat')
+          .select('mustahik_id, mustahik(*, kategori_mustahik(*))')
+          .in('tahun_zakat_id', tahunZakat.map(year => year.id))
+          .order('id').range(offset, offset + 999);
+        if (error) throw error;
+        data?.forEach(item => { if (item.mustahik) uniqueMustahik.set(item.mustahik.id, item.mustahik as unknown as Mustahik); });
+        if (!data || data.length < 1000) break;
+      }
 
       return Array.from(uniqueMustahik.values());
-    },
-  });
-}
-
-// Mutation: Create mustahik
-export function useCreateMustahik() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (input: CreateMustahikInput) => {
-      if (OFFLINE_MODE) return offlineStore.addMustahik(input as unknown as Parameters<typeof offlineStore.addMustahik>[0]);
-      const { data, error } = await mustahikClient.from('mustahik').insert({
-          nama: input.nama,
-          alamat: input.alamat,
-          kategori_id: input.kategori_id,
-          jumlah_anggota: input.jumlah_anggota,
-          no_telp: input.no_telp || null,
-          catatan: input.catatan || null,
-          is_active: input.is_active ?? true,
-          is_data_lama: false,
-        }).select();
-
-      if (error) throw error;
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['mustahik-list'] });
-      toast.success('Mustahik berhasil ditambahkan');
-    },
-    onError: (error: Error) => {
-      toast.error(`Gagal menambahkan mustahik: ${error.message}`);
     },
   });
 }
@@ -248,15 +228,12 @@ export function useUpdateMustahik() {
 
   return useMutation({
     mutationFn: async (input: UpdateMustahikInput) => {
-      if (OFFLINE_MODE) return offlineStore.updateMustahik(input.id, input);
+      if (OFFLINE_MODE) return offlineStore.updateMustahik(input.id, { kategori_id: input.kategori_id, jumlah_anggota: input.jumlah_anggota, catatan: input.catatan || null, ...(input.is_active === undefined ? {} : { is_active: input.is_active }) });
       const { data, error } = await mustahikClient.from('mustahik').update({
-          nama: input.nama,
-          alamat: input.alamat,
           kategori_id: input.kategori_id,
           jumlah_anggota: input.jumlah_anggota,
-          no_telp: input.no_telp || null,
           catatan: input.catatan || null,
-          is_active: input.is_active ?? true,
+          ...(input.is_active === undefined ? {} : { is_active: input.is_active }),
           updated_at: new Date().toISOString(),
         })
         .eq('id', input.id)
@@ -323,48 +300,6 @@ export function useBulkToggleMustahik() {
     },
     onError: (error: Error) => {
       toast.error(`Gagal mengubah status: ${error.message}`);
-    },
-  });
-}
-
-// Mutation: Import mustahik from previous year
-export function useImportMustahik() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (mustahikIds: string[]) => {
-      // Fetch selected mustahik
-      const { data: mustahikData, error: fetchError } = await supabase
-        .from('mustahik')
-        .select('nama, alamat, kategori_id, jumlah_anggota, no_telp, catatan')
-        .in('id', mustahikIds);
-
-      if (fetchError) throw fetchError;
-
-      // Create new records with is_data_lama = true
-      const newMustahik = mustahikData.map((m) => ({
-        nama: m.nama,
-        alamat: m.alamat,
-        kategori_id: m.kategori_id,
-        jumlah_anggota: m.jumlah_anggota,
-        no_telp: m.no_telp,
-        catatan: m.catatan,
-        is_data_lama: true,
-        is_active: true,
-      }));
-
-      const { data, error } = await mustahikClient.from('mustahik').insert(newMustahik)
-        .select();
-
-      if (error) throw error;
-      return data;
-    },
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['mustahik-list'] });
-      toast.success(`${data.length} mustahik berhasil diimpor dari tahun lalu`);
-    },
-    onError: (error: Error) => {
-      toast.error(`Gagal mengimpor mustahik: ${error.message}`);
     },
   });
 }
