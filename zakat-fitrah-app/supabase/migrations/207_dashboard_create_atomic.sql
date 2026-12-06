@@ -1,6 +1,9 @@
-﻿ALTER TABLE public.dashboard_widgets DROP CONSTRAINT IF EXISTS dashboard_widgets_widget_type_check;
+﻿BEGIN;
+
+-- Preserve the legacy rice widget type already present in production.
+ALTER TABLE public.dashboard_widgets DROP CONSTRAINT IF EXISTS dashboard_widgets_widget_type_check;
 ALTER TABLE public.dashboard_widgets ADD CONSTRAINT dashboard_widgets_widget_type_check
-  CHECK (widget_type IN ('stat_card', 'chart', 'distribusi_progress', 'hak_amil', 'hak_amil_trend', 'section_title', 'text_note'));
+  CHECK (widget_type IN ('stat_card', 'chart', 'distribusi_progress', 'hak_amil', 'hak_amil_beras', 'hak_amil_trend', 'section_title', 'text_note'));
 
 CREATE OR REPLACE FUNCTION public.dashboard_create_v1(p_dashboard jsonb, p_widgets jsonb)
 RETURNS public.dashboard_configs LANGUAGE plpgsql SECURITY INVOKER SET search_path = public AS $$
@@ -17,3 +20,5 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.dashboard_create_v1(jsonb, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.dashboard_create_v1(jsonb, jsonb) TO authenticated;
+
+COMMIT;
