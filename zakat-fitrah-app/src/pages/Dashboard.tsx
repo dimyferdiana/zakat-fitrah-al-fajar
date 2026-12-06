@@ -85,7 +85,7 @@ export function Dashboard() {
   return (
     <div className="space-y-6">
       {toolbar && createPortal(<div className="flex flex-wrap items-center justify-center gap-2">
-        <Popover open={periodOpen} onOpenChange={open => { setPeriodOpen(open); if (!open) setCustomEditing(false); }}><PopoverTrigger asChild><Button type="button" variant="outline" className="h-9 max-w-full justify-start" aria-label="Filter periode dashboard"><CalendarDays className="h-4 w-4" /><span className="truncate">{selectedTahunData ? `${selectedTahunData.tahun_hijriah.replace(/\s*H$/i, '')} H (${selectedTahunData.tahun_masehi}) / ` : ''}{periodLabel}</span></Button></PopoverTrigger>
+        <Popover open={periodOpen} onOpenChange={open => { setPeriodOpen(open); if (!open) setCustomEditing(false); }}><PopoverTrigger asChild><Button type="button" variant="outline" className="h-9 w-full max-w-full justify-start lg:w-auto" aria-label="Filter periode dashboard"><CalendarDays className="h-4 w-4" /><span className="truncate">{selectedTahunData ? `${selectedTahunData.tahun_hijriah.replace(/\s*H$/i, '')} H (${selectedTahunData.tahun_masehi}) / ` : ''}{periodLabel}</span></Button></PopoverTrigger>
           <PopoverContent align="start" className="w-72 space-y-3"><div className="space-y-2"><p className="text-sm font-semibold">Tahun zakat</p>
             <Select value={resolvedTahunId} onValueChange={setSelectedTahun}>
               <SelectTrigger aria-label="Tahun zakat"><SelectValue placeholder="Pilih Tahun" /></SelectTrigger>
